@@ -6,7 +6,12 @@ const STORAGE_KEY = "udhar_ledger_v4";
 const SYNC_CFG_KEY = "udhar_firebase_cfg_v1";
 
 // Paste your Firebase web config below (or save it inside the Sync tab) for live multi-device sync
-const EMBEDDED_FIREBASE_CONFIG = null;
+const EMBEDDED_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyDg9yDla0yrbyjGlmH4FqXR1IvTwcOF_ps",
+  authDomain: "udhar-app-9c23e.firebaseapp.com",
+  projectId: "udhar-app-9c23e",
+  appId: "1:750033284553:web:27634be5d0452cb7dccc18"
+};
 
 const defaultState = {
   activeTab: "split",
@@ -134,7 +139,7 @@ function computeItemizedShares(items) {
     for (const uid of list) {
       if (!(uid in totals)) continue;
       totals[uid] = round2(totals[uid] + share);
-      breakdowns[uid].push(`${label} (₹${share})`);
+      breakdowns[uid].push(`${label} (â‚¹${share})`);
     }
   }
 
@@ -169,7 +174,7 @@ function createDebtsFromDraft() {
   }
 
   if (created === 0) {
-    alert("Pick at least one friend on an item with a price above ₹0.");
+    alert("Pick at least one friend on an item with a price above â‚¹0.");
     return;
   }
 
@@ -238,7 +243,7 @@ function render() {
     .reduce((sum, d) => sum + d.amount, 0);
 
   const { totals: previewTotals } = computeItemizedShares(state.draftBill.items);
-  const syncLabel = syncMode === "cloud" ? `Live · ${state.groupCode}` : "Local Mode";
+  const syncLabel = syncMode === "cloud" ? `Live Â· ${state.groupCode}` : "Local Mode";
 
   root.innerHTML = `
     <div class="page">
@@ -247,7 +252,7 @@ function render() {
           ${renderLogo()}
           <div>
             <div class="logo-title">UDHAR</div>
-            <div class="logo-sub">${isAdmin ? "Admin" : "Member"} · ${syncLabel}</div>
+            <div class="logo-sub">${isAdmin ? "Admin" : "Member"} Â· ${syncLabel}</div>
           </div>
         </div>
         <div class="who-box">
@@ -263,11 +268,11 @@ function render() {
       <div class="summary-strip">
         <div class="sum-col owe">
           <div class="label">You Owe</div>
-          <div class="num">₹${round2(myOwe)}</div>
+          <div class="num">â‚¹${round2(myOwe)}</div>
         </div>
         <div class="sum-col get">
           <div class="label">Owed to You</div>
-          <div class="num">₹${round2(owedToMe)}</div>
+          <div class="num">â‚¹${round2(owedToMe)}</div>
         </div>
       </div>
 
@@ -297,7 +302,7 @@ function renderSplitView(previewTotals) {
     <div>
       <div class="section-head">
         <h2>New Bill Split</h2>
-        <span>Total ₹${round2(grandTotal)}</span>
+        <span>Total â‚¹${round2(grandTotal)}</span>
       </div>
 
       <div class="field-row">
@@ -344,7 +349,7 @@ function renderSplitView(previewTotals) {
                   <input type="number" min="1" data-item-qty="${idx}" value="${item.qty}" />
                 </label>
                 <label class="fld">
-                  Rate each (₹)
+                  Rate each (â‚¹)
                   <input type="number" min="0" step="1" data-item-price="${idx}" value="${item.price}" />
                 </label>
               </div>
@@ -366,8 +371,8 @@ function renderSplitView(previewTotals) {
               </div>
 
               <div class="line-meta">
-                <span>Subtotal: <b>₹${lineTotal}</b></span>
-                <span>Share: <b>₹${perHead}</b> each</span>
+                <span>Subtotal: <b>â‚¹${lineTotal}</b></span>
+                <span>Share: <b>â‚¹${perHead}</b> each</span>
               </div>
             </div>
           `;
@@ -379,7 +384,7 @@ function renderSplitView(previewTotals) {
       <div class="split-total-line">
         <div class="bill-grand-total">
           <span>Bill Total</span>
-          <span>₹${round2(grandTotal)}</span>
+          <span>â‚¹${round2(grandTotal)}</span>
         </div>
         ${state.members
           .map((m) => {
@@ -388,7 +393,7 @@ function renderSplitView(previewTotals) {
             return `
               <div class="share-row">
                 <span>${m.name} (${note})</span>
-                <b>₹${amt}</b>
+                <b>â‚¹${amt}</b>
               </div>
             `;
           })
@@ -423,28 +428,28 @@ function renderDebtsView(currentUserId, isAdmin) {
             <div class="debt-row">
               <div class="debt-head">
                 <div>
-                  <div style="font-weight:700;">${getMemberName(d.debtorId)} → ${getMemberName(d.payerId)}</div>
+                  <div style="font-weight:700;">${getMemberName(d.debtorId)} â†’ ${getMemberName(d.payerId)}</div>
                   <div style="font-size:0.82rem; color:var(--text-muted);">
-                    ${d.title}${d.dueDate ? ` · Due ${d.dueDate}` : ""}
+                    ${d.title}${d.dueDate ? ` Â· Due ${d.dueDate}` : ""}
                   </div>
                 </div>
                 <div>
-                  <div class="debt-amt">₹${d.amount}</div>
+                  <div class="debt-amt">â‚¹${d.amount}</div>
                   <span class="tag ${d.status}">${statusLabel(d.status)}</span>
                 </div>
               </div>
 
               <div style="font-size:0.82rem; color:var(--text-soft); margin-top:6px;">
-                ${(d.itemsBreakdown || []).join(" · ")}
+                ${(d.itemsBreakdown || []).join(" Â· ")}
               </div>
 
               ${
                 d.fixedQrDataUrl
                   ? `
                     <div class="qr-strip">
-                      <img src="${d.fixedQrDataUrl}" alt="Fixed ₹${d.amount} QR" />
+                      <img src="${d.fixedQrDataUrl}" alt="Fixed â‚¹${d.amount} QR" />
                       <div style="font-size:0.82rem; color:var(--text-soft);">
-                        Fixed QR for <b>₹${d.amount}</b> to <b>${getMemberName(d.payerId)}</b>.
+                        Fixed QR for <b>â‚¹${d.amount}</b> to <b>${getMemberName(d.payerId)}</b>.
                       </div>
                     </div>
                   `
@@ -456,7 +461,7 @@ function renderDebtsView(currentUserId, isAdmin) {
                   isReceiver && d.status !== "settled"
                     ? `
                       <label class="act act-sky act-sm" style="cursor:pointer;">
-                        ${d.fixedQrDataUrl ? "Replace QR" : `Upload ₹${d.amount} QR`}
+                        ${d.fixedQrDataUrl ? "Replace QR" : `Upload â‚¹${d.amount} QR`}
                         <input type="file" accept="image/*" data-qr-upload="${d.id}" hidden />
                       </label>
                     `
@@ -514,10 +519,10 @@ function renderAdminView(isAdmin) {
           .map(
             (m) => `
             <span class="chip ${m.isAdmin ? "on" : ""}">
-              ${m.name}${m.isAdmin ? " · Admin" : ""}
+              ${m.name}${m.isAdmin ? " Â· Admin" : ""}
               ${
                 isAdmin && !m.isAdmin
-                  ? `<button type="button" class="ghost-link" style="color:inherit; padding:0 2px;" data-remove-member="${m.id}">✕</button>`
+                  ? `<button type="button" class="ghost-link" style="color:inherit; padding:0 2px;" data-remove-member="${m.id}">âœ•</button>`
                   : ""
               }
             </span>
