@@ -62,6 +62,7 @@ let cloudDocRef = null;
 let syncMode = "local";
 let unsubscribeCloud = null;
 let presenceTimer = null;
+let menuOpen = false;
 const qrCache = new Map();
 
 function enforceAdminEmail(members) {
@@ -415,8 +416,8 @@ function renderAuthScreen() {
 
   if (s.stage === "otp") {
     return `
-      <div class="auth-container">
-        <div class="auth-card">
+      <div class="auth-flow">
+        <div class="auth-panel">
           <div class="auth-title">Verify Email OTP</div>
           <div class="auth-subtitle">Enter the 6-digit verification code sent to <b>${s.pendingEmail}</b>.</div>
 
@@ -427,7 +428,7 @@ function renderAuthScreen() {
 
           <button type="button" class="btn btn-primary" id="verifyOtpBtn">Verify & Continue</button>
 
-          <div class="otp-banner">
+          <div class="otp-note">
             Demo OTP dispatch code: <span class="otp-code-chip">${issuedOtpCode}</span>
             <button type="button" class="btn btn-ghost btn-sm" id="resendOtpBtn" style="margin-left:8px;">Resend OTP</button>
           </div>
@@ -444,8 +445,8 @@ function renderAuthScreen() {
 
   if (s.stage === "invite") {
     return `
-      <div class="auth-container">
-        <div class="auth-card">
+      <div class="auth-flow">
+        <div class="auth-panel">
           <div class="auth-title">Group Invite Code</div>
           <div class="auth-subtitle">Verified <b>${s.pendingEmail}</b>. Enter the invite code provided by the Admin.</div>
 
@@ -468,8 +469,8 @@ function renderAuthScreen() {
 
   if (s.stage === "username") {
     return `
-      <div class="auth-container">
-        <div class="auth-card">
+      <div class="auth-flow">
+        <div class="auth-panel">
           <div class="auth-title">Create Your @userId</div>
           <div class="auth-subtitle">Choose a unique username so no two accounts collide.</div>
 
@@ -494,14 +495,14 @@ function renderAuthScreen() {
   const isAdminTab = s.pendingRole === "admin";
 
   return `
-    <div class="auth-container">
-      <div class="auth-card">
+    <div class="auth-flow">
+      <div class="auth-panel">
         <div class="auth-title">Udhar</div>
         <div class="auth-subtitle">Sign in or create an account with email OTP verification.</div>
 
-        <div class="mode-tabs">
-          <button type="button" class="mode-tab ${!isAdminTab ? "active" : ""}" data-role-mode="member">User Sign In / Sign Up</button>
-          <button type="button" class="mode-tab ${isAdminTab ? "active" : ""}" data-role-mode="admin">Admin Sign In</button>
+        <div class="mode-bar">
+          <button type="button" class="mode-btn ${!isAdminTab ? "active" : ""}" data-role-mode="member">User Sign In / Sign Up</button>
+          <button type="button" class="mode-btn ${isAdminTab ? "active" : ""}" data-role-mode="admin">Admin Sign In</button>
         </div>
 
         ${
@@ -566,29 +567,53 @@ function render() {
     <header class="app-header">
       <div class="app-header-inner">
         <div class="brand-mark" id="homeBrandBtn">
-          <span class="brand-badge">U</span>
+          <span class="brand-glyph">U</span>
           <div>
             <div class="brand-name">Udhar</div>
-            <div class="brand-meta">@${activeUser.userId} \u00B7 ${isAdmin ? "Admin" : "Member"}</div>
+            <div class="brand-meta">@${activeUser.userId}</div>
           </div>
         </div>
-        <nav class="top-nav">
-          <button type="button" class="nav-pill ${state.activeTab === "split" ? "active" : ""}" data-nav="split">Split</button>
-          <button type="button" class="nav-pill ${state.activeTab === "dues" ? "active" : ""}" data-nav="dues">Dues (${openDebts.length})</button>
-          <button type="button" class="nav-pill ${state.activeTab === "profile" ? "active" : ""}" data-nav="profile">Profile</button>
-          <button type="button" class="nav-pill ${state.activeTab === "settings" ? "active" : ""}" data-nav="settings">Settings</button>
-          <button type="button" class="nav-pill" id="signOutBtn">Sign Out</button>
+
+        <nav class="desktop-nav">
+          <button type="button" class="nav-link ${state.activeTab === "split" ? "active" : ""}" data-nav="split">Split</button>
+          <button type="button" class="nav-link ${state.activeTab === "dues" ? "active" : ""}" data-nav="dues">Dues (${openDebts.length})</button>
+          <button type="button" class="nav-link ${state.activeTab === "profile" ? "active" : ""}" data-nav="profile">Profile</button>
+          <button type="button" class="nav-link ${state.activeTab === "settings" ? "active" : ""}" data-nav="settings">Settings</button>
         </nav>
+
+        <div class="header-controls">
+          <button type="button" class="hamburger-btn" id="hamburgerBtn" aria-label="Toggle navigation menu" aria-expanded="${menuOpen}">
+            ${menuOpen ? "\u2715" : "\u2630"}
+          </button>
+        </div>
       </div>
     </header>
 
-    <main class="container">
-      <div class="summary-row">
-        <div class="stat-box">
+    <div class="drawer-backdrop ${menuOpen ? "open" : ""}" id="drawerBackdrop"></div>
+    <aside class="nav-drawer ${menuOpen ? "open" : ""}" aria-label="Menu">
+      <div class="drawer-head">
+        <div>
+          <div style="font-weight:700;">${activeUser.name}</div>
+          <div style="font-size:0.78rem; color:var(--text-muted);">@${activeUser.userId}</div>
+        </div>
+        <button type="button" class="hamburger-btn" id="closeDrawerBtn" aria-label="Close menu">\u2715</button>
+      </div>
+      <button type="button" class="drawer-link ${state.activeTab === "split" ? "active" : ""}" data-nav="split"><span>Split Bill</span><span>\u2192</span></button>
+      <button type="button" class="drawer-link ${state.activeTab === "dues" ? "active" : ""}" data-nav="dues"><span>Dues & Settlements</span><span>${openDebts.length}</span></button>
+      <button type="button" class="drawer-link ${state.activeTab === "profile" ? "active" : ""}" data-nav="profile"><span>Profile & UPI</span><span>\u2192</span></button>
+      <button type="button" class="drawer-link ${state.activeTab === "settings" ? "active" : ""}" data-nav="settings"><span>Settings</span><span>\u2192</span></button>
+      <div style="margin-top:auto; padding-top:14px; border-top:1px solid var(--border);">
+        <button type="button" class="btn btn-ghost" style="width:100%; justify-content:flex-start;" id="signOutBtn">Sign Out</button>
+      </div>
+    </aside>
+
+    <main class="flow-wrap">
+      <div class="summary-strip">
+        <div class="stat-item">
           <div class="stat-label">You Owe</div>
           <div class="stat-value owe">\u20B9${round2(myOwe)}</div>
         </div>
-        <div class="stat-box">
+        <div class="stat-item" style="text-align:right;">
           <div class="stat-label">Owed to You</div>
           <div class="stat-value get">\u20B9${round2(owedToMe)}</div>
         </div>
@@ -628,7 +653,7 @@ function renderSplitTab() {
         <span>Private draft until saved</span>
       </div>
 
-      <div class="item-card">
+      <div class="line-block">
         <div class="field-group">
           <label for="billTitle">Bill Description</label>
           <input id="billTitle" type="text" value="${localDraft.title || ""}" placeholder="Dinner, groceries, cab" />
@@ -652,7 +677,7 @@ function renderSplitTab() {
           const lineTotal = round2((Number(item.qty) || 1) * (Number(item.price) || 0));
           const perHead = item.participants.length ? round2(lineTotal / item.participants.length) : 0;
           return `
-            <div class="item-card">
+            <div class="line-block">
               <div class="field-group">
                 <label>Item #${idx + 1}</label>
                 <input type="text" data-item-name="${idx}" value="${item.name || ""}" placeholder="Item name" />
@@ -689,7 +714,7 @@ function renderSplitTab() {
 
       <button type="button" class="btn" id="addItemBtn" style="width:100%; margin-bottom:14px;">+ Add Item</button>
 
-      <div class="item-card">
+      <div class="line-block">
         <div style="display:flex; justify-content:space-between; font-weight:700; margin-bottom:8px;">
           <span>Total Bill</span>
           <span>\u20B9${round2(grandTotal)}</span>
@@ -704,7 +729,7 @@ function renderSplitTab() {
 
 function renderDuesTab(currentUserId, isAdmin) {
   if (!state.debts.length) {
-    return '<div class="item-card" style="color:var(--text-muted);">No recorded dues yet.</div>';
+    return '<div class="line-block" style="color:var(--text-muted);">No recorded dues yet.</div>';
   }
 
   return `
@@ -728,7 +753,7 @@ function renderDuesTab(currentUserId, isAdmin) {
               : "Pending";
 
           return `
-            <div class="debt-card">
+            <div class="debt-line">
               <div class="debt-top">
                 <div>
                   <div style="font-weight:700;">${getMemberName(d.debtorId)} \u2192 ${getMemberName(d.payerId)}</div>
@@ -751,7 +776,7 @@ function renderDuesTab(currentUserId, isAdmin) {
                       ${upiUri ? '<a href="' + upiUri + '" class="btn btn-primary btn-sm">Pay \u20B9' + d.amount + ' using QR / UPI</a>' : ""}
                       ${upiId ? '<button type="button" class="btn btn-ghost btn-sm" data-copy-upi="' + upiId + '">Copy UPI ID</button>' : ""}
                     </div>
-                    <div class="qr-box">
+                    <div class="qr-line">
                       ${d.fixedQrDataUrl ? '<img src="' + d.fixedQrDataUrl + '" alt="Payment QR" />' : '<img data-qr-img="' + d.id + '" alt="Auto UPI QR" />'}
                       <div style="font-size:0.8rem; color:var(--text-secondary);">
                         Scan or tap pay link for exact <b>\u20B9${d.amount}</b> to <b>${getMemberName(d.payerId)}</b>.
@@ -777,7 +802,7 @@ function renderDuesTab(currentUserId, isAdmin) {
 
 function renderProfileTab(user) {
   return `
-    <div class="item-card">
+    <div class="line-block">
       <div class="profile-row">
         ${renderAvatar(user)}
         <div>
@@ -824,7 +849,7 @@ function renderSettingsTab(activeUser, isAdmin) {
         <span>${state.members.length} active</span>
       </div>
 
-      <div class="item-card">
+      <div class="line-block">
         <div class="chips">
           ${state.members.map((m) => '<span class="chip ' + (m.id === activeUser.id ? "selected" : "") + '">' + m.name + " (@" + m.userId + ") \u00B7 " + presenceText(m) + (isAdmin && m.id !== activeUser.id ? '<button type="button" class="btn-ghost" style="border:none; color:inherit; padding:0 2px; cursor:pointer;" data-rm-member="' + m.id + '">\u00D7</button>' : "") + "</span>").join("")}
         </div>
@@ -841,7 +866,7 @@ function renderSettingsTab(activeUser, isAdmin) {
         }
       </div>
 
-      ${!isAdmin ? '<div class="item-card"><button type="button" class="btn btn-primary" id="unlockAdminBtn">Verify PIN</button></div>' : ""}
+      ${!isAdmin ? '<div class="line-block"><button type="button" class="btn btn-primary" id="unlockAdminBtn">Verify PIN</button></div>' : ""}
 
       ${
         isAdmin
@@ -850,7 +875,7 @@ function renderSettingsTab(activeUser, isAdmin) {
               <h2>Invite Codes</h2>
               <span>${state.inviteCodes.length} available</span>
             </div>
-            <div class="item-card">
+            <div class="line-block">
               <button type="button" class="btn btn-primary btn-sm" id="genInviteBtn" style="width:auto;">Generate Random Code</button>
               <div class="chips" style="margin-top:10px;">
                 ${state.inviteCodes.map((c) => '<span class="chip" style="font-family:monospace;">' + c.code + '<button type="button" class="btn-ghost" style="border:none; padding:0 4px; cursor:pointer;" data-copy-inv="' + c.code + '">Copy</button><button type="button" class="btn-ghost" style="border:none; padding:0 2px; cursor:pointer;" data-del-inv="' + c.code + '">\u00D7</button></span>').join("")}
@@ -861,7 +886,7 @@ function renderSettingsTab(activeUser, isAdmin) {
               <h2>Admin Security & Room Sync</h2>
               <span>${syncMode === "cloud" ? "Synced" : "Local"}</span>
             </div>
-            <div class="item-card">
+            <div class="line-block">
               <div class="action-row" style="margin-top:0; margin-bottom:12px;">
                 <button type="button" class="btn btn-sm" id="changePinBtn">Change PIN</button>
                 <button type="button" class="btn btn-ghost btn-sm" id="lockPinBtn">Lock Admin</button>
@@ -1048,15 +1073,32 @@ function bindAuthEvents() {
 }
 
 function bindMainEvents(activeUser, isAdmin) {
+  document.getElementById("hamburgerBtn")?.addEventListener("click", () => {
+    menuOpen = !menuOpen;
+    render();
+  });
+
+  document.getElementById("closeDrawerBtn")?.addEventListener("click", () => {
+    menuOpen = false;
+    render();
+  });
+
+  document.getElementById("drawerBackdrop")?.addEventListener("click", () => {
+    menuOpen = false;
+    render();
+  });
+
   document.getElementById("homeBrandBtn")?.addEventListener("click", () => {
     state.activeTab = "split";
     saveLocalOnly();
+    menuOpen = false;
     render();
   });
 
   document.querySelectorAll("[data-nav]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.activeTab = btn.dataset.nav;
+      menuOpen = false;
       saveLocalOnly();
       render();
     });
