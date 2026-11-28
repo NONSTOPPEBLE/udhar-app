@@ -1,3 +1,4 @@
+import QRCode from "qrcode";
 import "./style.css";
 import { initializeApp } from "firebase/app";
 import { getFirestore, doc, onSnapshot, setDoc } from "firebase/firestore";
@@ -195,6 +196,39 @@ function connectCloudIfConfigured() {
 
 function getMemberName(id) {
   return state.members.find((m) => m.id === id)?.name || state.members[0]?.name || "Member";
+}
+
+function getMemberUpi(id) {
+  return (state.members.find((m) => m.id === id)?.upiId || "").trim();
+}
+
+function buildUpiUri(debt) {
+  const pa = getMemberUpi(debt.payerId);
+  if (!pa) return "";
+  const pn = encodeURIComponent(getMemberName(debt.payerId));
+  const tn = encodeURIComponent(`Udhar: ${debt.title || "Bill"}`);
+  const am = Number(debt.amount || 0).toFixed(2);
+  return `upi://pay?pa=${encodeURIComponent(pa)}&pn=${pn}&am=${am}&cu=INR&tn=${tn}`;
+}
+
+const qrCache = new Map();
+async function hydrateAutoQrs() {
+  for (const d of state.debts) {
+    if (d.status === "settled" || d.fixedQrDataUrl) continue;
+    const uri = buildUpiUri(d);
+    if (!uri) continue;
+    const imgEl = document.querySelector(`[data-auto-qr="${d.id}"]`);
+    if (!imgEl) continue;
+    if (qrCache.has(uri)) {
+      imgEl.src = qrCache.get(uri);
+      continue;
+    }
+    try {
+      const dataUrl = await QRCode.toDataURL(uri, { width: 220, margin: 1 });
+      qrCache.set(uri, dataUrl);
+      imgEl.src = dataUrl;
+    } catch {}
+  }
 }
 
 function round2(n) {
@@ -467,6 +501,7 @@ function render() {
   `;
 
   bindAppEvents(isAdmin);
+  hydrateAutoQrs();
 }
 
 function renderSplitView(previewTotals) {
@@ -625,18 +660,33 @@ function renderDebtsView(currentUserId, isAdmin) {
                 ${(d.itemsBreakdown || []).join(" \u00B7 ")}
               </div>
 
-              ${
-                d.fixedQrDataUrl
-                  ? `
+              ${(() => {
+                const upiUri = buildUpiUri(d);
+                if (d.fixedQrDataUrl) {
+                  return `
                     <div class="qr-strip">
                       <img src="${d.fixedQrDataUrl}" alt="Fixed \u20B9${d.amount} QR" />
                       <div style="font-size:0.82rem; color:var(--text-soft);">
                         Pay exact <b>\u20B9${d.amount}</b> to <b>${getMemberName(d.payerId)}</b>.
                       </div>
                     </div>
-                  `
-                  : ""
-              }
+                  `;
+                }
+                if (upiUri && d.status !== "settled") {
+                  return `
+                    <div class="qr-strip">
+                      <img data-auto-qr="${d.id}" alt="UPI QR \u20B9${d.amount}" />
+                      <div style="font-size:0.82rem; color:var(--text-soft);">
+                        <div>Scan or tap below to pay exact <b>\u20B9${d.amount}</b> to <b>${getMemberName(d.payerId)}</b> (${getMemberUpi(d.payerId)}).</div>
+                        <a href="${upiUri}" class="act act-primary act-sm" style="margin-top:8px; text-decoration:none; display:inline-flex;">
+                          Pay \u20B9${d.amount} in UPI App
+                        </a>
+                      </div>
+                    </div>
+                  `;
+                }
+                return "";
+              })()}
 
               <div class="btn-group">
                 ${
@@ -683,6 +733,15 @@ function renderAdminView(isAdmin) {
 
   return `
     <div>
+      <div class="section-head">
+        <h2>My UPI ID (Receive Payments)</h2>
+        <span>${getMemberUpi(state.activeUserId) ? "Saved" : "Not set"}</span>
+      </div>
+      <div style="display:flex; gap:8px; margin-bottom:18px;">
+        <input id="myUpiInput" type="text" placeholder="e.g. yourname@okicici or 9876543210@ybl" value="${getMemberUpi(state.activeUserId)}" />
+        <button type="button" class="act act-sky" id="saveMyUpiBtn" style="width:auto; white-space:nowrap;">Save UPI</button>
+      </div>
+
       <div class="section-head">
         <h2>Group People</h2>
         <span>${state.members.length} members</span>
@@ -1091,6 +1150,20 @@ function bindAppEvents(isAdmin) {
       saveState();
       render();
     });
+  });
+
+  document.getElementById("saveMyUpiBtn")?.addEventListener("click", () => {
+    const val = (document.getElementById("myUpiInput")?.value || "").trim();
+    if (val && !val.includes("@")) {
+      window.alert("Enter a valid UPI ID containing '@' (for example: name@okicici).");
+      return;
+    }
+    state.members = state.members.map((m) =>
+      m.id === state.activeUserId ? { ...m, upiId: val } : m
+    );
+    saveState();
+    window.alert(val ? "UPI ID saved! Friends can now pay you directly." : "UPI ID cleared.");
+    render();
   });
 
   document.getElementById("addMemberBtn")?.addEventListener("click", () => {
