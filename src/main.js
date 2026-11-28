@@ -1,10 +1,17 @@
 import "./style.css";
+import { initializeApp } from "firebase/app";
+import { getFirestore, doc, onSnapshot, setDoc } from "firebase/firestore";
 
 const STORAGE_KEY = "udhar_ledger_v4";
+const SYNC_CFG_KEY = "udhar_firebase_cfg_v1";
+
+// Paste your Firebase web config below (or save it inside the Sync tab) for live multi-device sync
+const EMBEDDED_FIREBASE_CONFIG = null;
 
 const defaultState = {
   activeTab: "split",
   activeUserId: "u_vatsal",
+  groupCode: "hostel-circle",
   members: [
     { id: "u_vatsal", name: "Vatsal", isAdmin: true },
     { id: "u_rahul", name: "Rahul", isAdmin: false },
@@ -25,6 +32,9 @@ const defaultState = {
 };
 
 let state = loadState();
+let cloudDocRef = null;
+let syncMode = "local"; // "local" | "cloud"
+let unsubscribeCloud = null;
 
 function loadState() {
   try {
@@ -36,8 +46,65 @@ function loadState() {
   }
 }
 
+function getSavedFirebaseConfig() {
+  if (EMBEDDED_FIREBASE_CONFIG && EMBEDDED_FIREBASE_CONFIG.apiKey) {
+    return EMBEDDED_FIREBASE_CONFIG;
+  }
+  try {
+    const raw = localStorage.getItem(SYNC_CFG_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
 function saveState() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  if (cloudDocRef && syncMode === "cloud") {
+    const { activeTab, activeUserId, ...sharedData } = state;
+    setDoc(cloudDocRef, { ...sharedData, updatedAt: Date.now() }, { merge: true }).catch(() => {});
+  }
+}
+
+function connectCloudIfConfigured() {
+  if (unsubscribeCloud) {
+    unsubscribeCloud();
+    unsubscribeCloud = null;
+  }
+  const cfg = getSavedFirebaseConfig();
+  if (!cfg || !cfg.apiKey || !cfg.projectId) {
+    cloudDocRef = null;
+    syncMode = "local";
+    return;
+  }
+
+  try {
+    const app = initializeApp(cfg, "udhar-shared");
+    const db = getFirestore(app);
+    const code = (state.groupCode || "hostel-circle").trim().toLowerCase().replace(/[^a-z0-9-_]/g, "-") || "hostel-circle";
+    cloudDocRef = doc(db, "udhar_groups", code);
+    syncMode = "cloud";
+
+    unsubscribeCloud = onSnapshot(cloudDocRef, (snap) => {
+      if (snap.exists()) {
+        const remote = snap.data();
+        state = {
+          ...state,
+          members: Array.isArray(remote.members) ? remote.members : state.members,
+          debts: Array.isArray(remote.debts) ? remote.debts : state.debts,
+          draftBill: remote.draftBill ? { ...state.draftBill, ...remote.draftBill } : state.draftBill,
+        };
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        render();
+      } else {
+        const { activeTab, activeUserId, ...sharedData } = state;
+        setDoc(cloudDocRef, { ...sharedData, updatedAt: Date.now() }).catch(() => {});
+      }
+    });
+  } catch {
+    cloudDocRef = null;
+    syncMode = "local";
+  }
 }
 
 function getMemberName(id) {
@@ -171,6 +238,7 @@ function render() {
     .reduce((sum, d) => sum + d.amount, 0);
 
   const { totals: previewTotals } = computeItemizedShares(state.draftBill.items);
+  const syncLabel = syncMode === "cloud" ? `Live · ${state.groupCode}` : "Local Mode";
 
   root.innerHTML = `
     <div class="page">
@@ -179,7 +247,7 @@ function render() {
           ${renderLogo()}
           <div>
             <div class="logo-title">UDHAR</div>
-            <div class="logo-sub">${isAdmin ? "Admin · Circle Ledger" : "Member · Circle Ledger"}</div>
+            <div class="logo-sub">${isAdmin ? "Admin" : "Member"} · ${syncLabel}</div>
           </div>
         </div>
         <div class="who-box">
@@ -211,7 +279,7 @@ function render() {
     <nav class="bottom-bar">
       <button type="button" class="tab-btn ${state.activeTab === "split" ? "active" : ""}" data-tab="split">Split Bill</button>
       <button type="button" class="tab-btn ${state.activeTab === "debts" ? "active" : ""}" data-tab="debts">Dues (${openDebts.length})</button>
-      <button type="button" class="tab-btn ${state.activeTab === "admin" ? "active" : ""}" data-tab="admin">People & Data</button>
+      <button type="button" class="tab-btn ${state.activeTab === "admin" ? "active" : ""}" data-tab="admin">People & Sync</button>
     </nav>
   `;
 
@@ -422,6 +490,7 @@ function renderDebtsView(currentUserId, isAdmin) {
 }
 
 function renderAdminView(isAdmin) {
+  const savedCfg = getSavedFirebaseConfig();
   return `
     <div>
       <div class="section-head">
@@ -459,6 +528,39 @@ function renderAdminView(isAdmin) {
 
       <div class="block-gap">
         <div class="section-head">
+          <h2>Multi-Device Sync</h2>
+          <span>${syncMode === "cloud" ? "Connected" : "Local only"}</span>
+        </div>
+        <div class="field-row">
+          <label class="fld field-span-2">
+            Group room code (same code on friends' phones)
+            <input id="groupCodeInput" type="text" value="${state.groupCode || "hostel-circle"}" />
+          </label>
+          <label class="fld">
+            Firebase API Key
+            <input id="fbApiKey" type="text" placeholder="AIza..." value="${savedCfg?.apiKey || ""}" />
+          </label>
+          <label class="fld">
+            Firebase Project ID
+            <input id="fbProjectId" type="text" placeholder="udhar-app" value="${savedCfg?.projectId || ""}" />
+          </label>
+          <label class="fld">
+            Auth Domain
+            <input id="fbAuthDomain" type="text" placeholder="udhar-app.firebaseapp.com" value="${savedCfg?.authDomain || ""}" />
+          </label>
+          <label class="fld">
+            App ID
+            <input id="fbAppId" type="text" placeholder="1:123:web:abc" value="${savedCfg?.appId || ""}" />
+          </label>
+        </div>
+        <div class="btn-group">
+          <button type="button" class="act act-sky act-sm" id="saveCloudBtn">Save & Connect Sync</button>
+          <button type="button" class="act act-sm" id="clearCloudBtn">Use Local Only</button>
+        </div>
+      </div>
+
+      <div class="block-gap">
+        <div class="section-head">
           <h2>JSON Backup</h2>
           <span>Local file</span>
         </div>
@@ -478,14 +580,14 @@ function renderAdminView(isAdmin) {
 function bindEvents(isAdmin) {
   document.getElementById("userSelect")?.addEventListener("change", (e) => {
     state.activeUserId = e.target.value;
-    saveState();
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     render();
   });
 
   document.querySelectorAll("[data-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.activeTab = btn.dataset.tab;
-      saveState();
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       render();
     });
   });
@@ -647,6 +749,29 @@ function bindEvents(isAdmin) {
     });
   });
 
+  document.getElementById("saveCloudBtn")?.addEventListener("click", () => {
+    const code = document.getElementById("groupCodeInput")?.value.trim() || "hostel-circle";
+    const apiKey = document.getElementById("fbApiKey")?.value.trim();
+    const projectId = document.getElementById("fbProjectId")?.value.trim();
+    const authDomain = document.getElementById("fbAuthDomain")?.value.trim() || (projectId ? `${projectId}.firebaseapp.com` : "");
+    const appId = document.getElementById("fbAppId")?.value.trim();
+
+    state.groupCode = code;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+
+    if (apiKey && projectId) {
+      localStorage.setItem(SYNC_CFG_KEY, JSON.stringify({ apiKey, projectId, authDomain, appId }));
+    }
+    connectCloudIfConfigured();
+    render();
+  });
+
+  document.getElementById("clearCloudBtn")?.addEventListener("click", () => {
+    localStorage.removeItem(SYNC_CFG_KEY);
+    connectCloudIfConfigured();
+    render();
+  });
+
   document.getElementById("exportJsonBtn")?.addEventListener("click", () => {
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -680,4 +805,5 @@ function bindEvents(isAdmin) {
   });
 }
 
+connectCloudIfConfigured();
 render();
