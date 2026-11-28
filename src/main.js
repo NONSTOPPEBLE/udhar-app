@@ -4,6 +4,7 @@ import { initializeApp } from "firebase/app";
 import { getFirestore, doc, onSnapshot, setDoc } from "firebase/firestore";
 
 const STORAGE_KEY = "udhar_ledger_v8";
+const ADMIN_EMAIL = "vatsalgame28@gmail.com";
 const DRAFT_PREFIX = "udhar_draft_v8_";
 const SYNC_CFG_KEY = "udhar_firebase_cfg_v1";
 const ADMIN_PIN_KEY = "udhar_admin_pin_v1";
@@ -34,7 +35,7 @@ function makeEmptyDraft(members) {
 }
 
 const defaultMembers = [
-  { id: "u_vatsal", userId: "vatsal", name: "Vatsal", email: "", role: "admin", approved: true, upiId: "", avatarDataUrl: "" },
+  { id: "u_vatsal", userId: "vatsal", name: "Vatsal", email: ADMIN_EMAIL, role: "admin", approved: true, upiId: "", avatarDataUrl: "" },
 ];
 
 const defaultState = {
@@ -63,6 +64,31 @@ let unsubscribeCloud = null;
 let presenceTimer = null;
 const qrCache = new Map();
 
+function enforceAdminEmail(members) {
+  let hasAdmin = false;
+  const updated = members.map((m) => {
+    const isTarget = m.id === "u_vatsal" || (m.email || "").toLowerCase().trim() === ADMIN_EMAIL;
+    if (isTarget) {
+      hasAdmin = true;
+      return { ...m, email: ADMIN_EMAIL, role: "admin", approved: true };
+    }
+    return m.role === "admin" ? { ...m, role: "member" } : m;
+  });
+  if (!hasAdmin) {
+    updated.unshift({
+      id: "u_vatsal",
+      userId: "vatsal",
+      name: "Vatsal",
+      email: ADMIN_EMAIL,
+      role: "admin",
+      approved: true,
+      upiId: "",
+      avatarDataUrl: "",
+    });
+  }
+  return updated;
+}
+
 function loadState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -73,7 +99,7 @@ function loadState() {
       ...parsed,
       session: { ...structuredClone(defaultState.session), ...(parsed.session || {}) },
       inviteCodes: Array.isArray(parsed.inviteCodes) ? parsed.inviteCodes : [],
-      members: Array.isArray(parsed.members) && parsed.members.length ? parsed.members : structuredClone(defaultMembers),
+      members: enforceAdminEmail(Array.isArray(parsed.members) && parsed.members.length ? parsed.members : structuredClone(defaultMembers)),
       debts: Array.isArray(parsed.debts) ? parsed.debts : [],
     };
   } catch {
@@ -199,7 +225,7 @@ function connectCloudIfConfigured() {
     unsubscribeCloud = onSnapshot(cloudDocRef, (snap) => {
       if (snap.exists()) {
         const remote = snap.data();
-        const nextMembers = Array.isArray(remote.members) && remote.members.length ? remote.members : state.members;
+        const nextMembers = enforceAdminEmail(Array.isArray(remote.members) && remote.members.length ? remote.members : state.members);
         const sessionValid = !state.session.loggedIn || nextMembers.some((m) => m.id === state.session.userId);
         state = {
           ...state,
@@ -907,6 +933,9 @@ function bindAuthEvents() {
     const existing = state.members.find((m) => (m.email || "").toLowerCase() === email);
 
     if (existing && existing.approved) {
+      if (existing.role === "admin" && !verifyAdminPin("Enter 4-digit Admin PIN for " + ADMIN_EMAIL + ":")) {
+        return;
+      }
       state.session.loggedIn = true;
       state.session.userId = existing.id;
       state.session.role = existing.role || "member";
@@ -984,27 +1013,17 @@ function bindAuthEvents() {
   document.getElementById("adminSignInBtn")?.addEventListener("click", () => {
     const email = (document.getElementById("adminEmailInput")?.value || "").trim().toLowerCase();
     const pin = (document.getElementById("adminPinInput")?.value || "").trim();
+    if (email !== ADMIN_EMAIL) {
+      window.alert("Access denied. Only " + ADMIN_EMAIL + " is authorized as Admin.");
+      return;
+    }
     if (pin !== getAdminPin()) {
       window.alert("Incorrect Admin PIN.");
       return;
     }
     sessionStorage.setItem(ADMIN_UNLOCK_KEY, "1");
-    let adminMember = state.members.find((m) => m.role === "admin");
-    if (!adminMember) {
-      adminMember = {
-        id: "u_admin",
-        userId: "admin",
-        name: "Admin",
-        email,
-        role: "admin",
-        approved: true,
-        upiId: "",
-        avatarDataUrl: "",
-      };
-      state.members.unshift(adminMember);
-    } else if (email) {
-      adminMember.email = email;
-    }
+    state.members = enforceAdminEmail(state.members);
+    const adminMember = state.members.find((m) => m.role === "admin");
 
     state.session = {
       loggedIn: true,
