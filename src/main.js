@@ -282,13 +282,6 @@ function renderLoginScreen() {
         </div>
       </div>
 
-      <div class="field-row">
-        <label class="fld field-span-2">
-          Group Room Name
-          <input id="loginGroupInput" type="text" value="${state.groupCode || "hostel-circle"}" />
-        </label>
-      </div>
-
       <div class="section-head">
         <h2>Who are you?</h2>
         <span>${state.members.length} people</span>
@@ -639,38 +632,44 @@ function renderAdminView(isAdmin) {
         </div>
       </div>
 
-      <div class="block-gap">
-        <div class="section-head">
-          <h2>Live Room Sync</h2>
-          <span>${syncMode === "cloud" ? "Connected" : "Offline"}</span>
-        </div>
-        <div class="field-row">
-          <label class="fld field-span-2">
-            Room code (same on friends' phones)
-            <input id="groupCodeInput" type="text" value="${state.groupCode || "hostel-circle"}" />
-          </label>
-          <label class="fld">
-            Firebase API Key
-            <input id="fbApiKey" type="text" placeholder="AIza..." value="${savedCfg?.apiKey || ""}" />
-          </label>
-          <label class="fld">
-            Project ID
-            <input id="fbProjectId" type="text" placeholder="udhar-app-9c23e" value="${savedCfg?.projectId || ""}" />
-          </label>
-          <label class="fld">
-            Auth Domain
-            <input id="fbAuthDomain" type="text" placeholder="udhar-app-9c23e.firebaseapp.com" value="${savedCfg?.authDomain || ""}" />
-          </label>
-          <label class="fld">
-            App ID
-            <input id="fbAppId" type="text" placeholder="1:...:web:..." value="${savedCfg?.appId || ""}" />
-          </label>
-        </div>
-        <div class="btn-group">
-          <button type="button" class="act act-sky act-sm" id="saveCloudBtn">Save & Connect</button>
-          <button type="button" class="act act-sm" id="clearCloudBtn">Use Offline Only</button>
-        </div>
-      </div>
+      ${
+        isAdmin
+          ? `
+            <div class="block-gap">
+              <div class="section-head">
+                <h2>Live Room Sync</h2>
+                <span>${syncMode === "cloud" ? "Connected" : "Offline"}</span>
+              </div>
+              <div class="field-row">
+                <label class="fld field-span-2">
+                  Room code (Admin only)
+                  <input id="groupCodeInput" type="text" value="${state.groupCode || "hostel-circle"}" />
+                </label>
+                <label class="fld">
+                  Firebase API Key
+                  <input id="fbApiKey" type="text" placeholder="AIza..." value="${savedCfg?.apiKey || ""}" />
+                </label>
+                <label class="fld">
+                  Project ID
+                  <input id="fbProjectId" type="text" placeholder="udhar-app-9c23e" value="${savedCfg?.projectId || ""}" />
+                </label>
+                <label class="fld">
+                  Auth Domain
+                  <input id="fbAuthDomain" type="text" placeholder="udhar-app-9c23e.firebaseapp.com" value="${savedCfg?.authDomain || ""}" />
+                </label>
+                <label class="fld">
+                  App ID
+                  <input id="fbAppId" type="text" placeholder="1:...:web:..." value="${savedCfg?.appId || ""}" />
+                </label>
+              </div>
+              <div class="btn-group">
+                <button type="button" class="act act-sky act-sm" id="saveCloudBtn">Save & Connect</button>
+                <button type="button" class="act act-sm" id="clearCloudBtn">Use Offline Only</button>
+              </div>
+            </div>
+          `
+          : ""
+      }
 
       <div class="block-gap">
         <div class="section-head">
