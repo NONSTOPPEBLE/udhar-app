@@ -544,6 +544,7 @@ function renderAuthScreen() {
 function render() {
   const root = document.getElementById("app");
   if (!state.session.loggedIn) {
+    if (!state.session.stage || state.session.stage === "logout") state.session.stage = "auth";
     root.innerHTML = renderAuthScreen();
     bindAuthEvents();
     return;
@@ -551,7 +552,7 @@ function render() {
 
   const activeUser = state.members.find((m) => m.id === state.session.userId);
   if (!activeUser) {
-    state.session = { ...defaultState.session };
+    state.session = { ...defaultState.session, stage: "auth" }; menuOpen = false;
     saveLocalOnly();
     root.innerHTML = renderAuthScreen();
     bindAuthEvents();
@@ -603,7 +604,7 @@ function render() {
       <button type="button" class="drawer-link ${state.activeTab === "profile" ? "active" : ""}" data-nav="profile"><span>Profile & UPI</span><span>\u2192</span></button>
       <button type="button" class="drawer-link ${state.activeTab === "settings" ? "active" : ""}" data-nav="settings"><span>Settings</span><span>\u2192</span></button>
       <div style="margin-top:auto; padding-top:14px; border-top:1px solid var(--border);">
-        <button type="button" class="btn btn-ghost" style="width:100%; justify-content:flex-start;" id="signOutBtn">Sign Out</button>
+        <button type="button" class="btn btn-ghost" style="width:100%; justify-content:flex-start;" id="signOutBtn">Log Out</button>
       </div>
     </aside>
 
@@ -1174,7 +1175,7 @@ function bindMainEvents(activeUser, isAdmin) {
     if (activeUser.role === "admin") {
       sessionStorage.removeItem(ADMIN_UNLOCK_KEY);
     }
-    state.session = { ...defaultState.session };
+    state.session = { ...defaultState.session, stage: "auth" }; menuOpen = false;
     saveLocalOnly();
     render();
   });
