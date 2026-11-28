@@ -583,6 +583,7 @@ function render() {
         </nav>
 
         <div class="header-controls">
+          <button type="button" class="btn btn-ghost btn-sm" id="headerLogoutBtn">Log Out</button>
           <button type="button" class="hamburger-btn" id="hamburgerBtn" aria-label="Toggle navigation menu" aria-expanded="${menuOpen}">
             ${menuOpen ? "\u2715" : "\u2630"}
           </button>
@@ -1170,6 +1171,18 @@ function bindMainEvents(activeUser, isAdmin) {
       render();
     });
   });
+
+  const doLogout = () => {
+    if (activeUser.role === "admin") {
+      sessionStorage.removeItem(ADMIN_UNLOCK_KEY);
+    }
+    menuOpen = false;
+    state.session = { ...defaultState.session, stage: "auth" };
+    saveLocalOnly();
+    render();
+  };
+
+  document.getElementById("headerLogoutBtn")?.addEventListener("click", doLogout);
 
   document.getElementById("signOutBtn")?.addEventListener("click", () => {
     if (activeUser.role === "admin") {
