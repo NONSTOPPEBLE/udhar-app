@@ -4,7 +4,8 @@ import { initializeApp } from "firebase/app";
 import { getFirestore, doc, onSnapshot, setDoc } from "firebase/firestore";
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "firebase/auth";
 
-const STORAGE_KEY = "udhar_ledger_v6";
+const STORAGE_KEY = "udhar_ledger_v7";
+const DRAFT_PREFIX = "udhar_draft_user_";
 const SYNC_CFG_KEY = "udhar_firebase_cfg_v1";
 const ADMIN_PIN_KEY = "udhar_admin_pin_v1";
 const ADMIN_UNLOCK_KEY = "udhar_admin_unlocked_v1";
@@ -16,42 +17,55 @@ const EMBEDDED_FIREBASE_CONFIG = {
   appId: "1:750033284553:web:27634be5d0452cb7dccc18"
 };
 
+function makeEmptyDraft(members) {
+  return {
+    title: "",
+    payerId: members[0]?.id || "u_vatsal",
+    dueDate: new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10),
+    items: [
+      {
+        id: "i_" + Date.now(),
+        name: "",
+        qty: 1,
+        price: 0,
+        participants: members.map((m) => m.id),
+      },
+    ],
+  };
+}
+
+const defaultMembers = [
+  { id: "u_vatsal", userId: "vatsal", name: "Vatsal", isAdmin: true, approved: true, upiId: "", avatarDataUrl: "" },
+  { id: "u_manav", userId: "manav", name: "Manav", isAdmin: false, approved: false, upiId: "", avatarDataUrl: "" },
+  { id: "u_darshan", userId: "darshan", name: "Darshan", isAdmin: false, approved: false, upiId: "", avatarDataUrl: "" },
+  { id: "u_henil", userId: "henil", name: "Henil", isAdmin: false, approved: false, upiId: "", avatarDataUrl: "" },
+  { id: "u_chintan", userId: "chintan", name: "Chintan", isAdmin: false, approved: false, upiId: "", avatarDataUrl: "" },
+  { id: "u_hem", userId: "hem", name: "Hem", isAdmin: false, approved: false, upiId: "", avatarDataUrl: "" },
+  { id: "u_yash", userId: "yash", name: "Yash", isAdmin: false, approved: false, upiId: "", avatarDataUrl: "" },
+  { id: "u_ansh", userId: "ansh", name: "Ansh", isAdmin: false, approved: false, upiId: "", avatarDataUrl: "" },
+];
+
 const defaultState = {
   isLoggedIn: false,
   needsInviteCode: false,
+  needsUsernameSetup: false,
   activeTab: "split",
   activeUserId: "u_vatsal",
   groupCode: "hostel-circle",
   inviteCodes: [],
-  members: [
-    { id: "u_vatsal", name: "Vatsal", isAdmin: true, approved: true },
-    { id: "u_manav", name: "Manav", isAdmin: false, approved: false },
-    { id: "u_darshan", name: "Darshan", isAdmin: false, approved: false },
-    { id: "u_henil", name: "Henil", isAdmin: false, approved: false },
-    { id: "u_chintan", name: "Chintan", isAdmin: false, approved: false },
-    { id: "u_hem", name: "Hem", isAdmin: false, approved: false },
-    { id: "u_yash", name: "Yash", isAdmin: false, approved: false },
-    { id: "u_ansh", name: "Ansh", isAdmin: false, approved: false },
-  ],
-  draftBill: {
-    title: "Evening Snacks",
-    payerId: "u_vatsal",
-    dueDate: new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10),
-    items: [
-      { id: "i_1", name: "Samosa", qty: 4, price: 20, participants: ["u_vatsal", "u_manav", "u_darshan", "u_henil"] },
-      { id: "i_2", name: "Chai", qty: 4, price: 15, participants: ["u_vatsal", "u_chintan", "u_hem", "u_yash", "u_ansh"] },
-    ],
-  },
+  members: defaultMembers,
   debts: [],
 };
 
 let state = loadState();
+let localDraft = loadUserDraft(state.activeUserId, state.members);
 let cloudDocRef = null;
 let syncMode = "local";
 let unsubscribeCloud = null;
 let firebaseAuth = null;
 let googleUser = null;
-let authMode = "signin"; // "signin" | "signup"
+let authMode = "signin";
+let presenceTimer = null;
 
 function loadState() {
   try {
@@ -62,13 +76,44 @@ function loadState() {
       ...structuredClone(defaultState),
       ...parsed,
       inviteCodes: Array.isArray(parsed.inviteCodes) ? parsed.inviteCodes : [],
-      members: Array.isArray(parsed.members) && parsed.members.length ? parsed.members : structuredClone(defaultState.members),
-      draftBill: parsed.draftBill ? { ...structuredClone(defaultState.draftBill), ...parsed.draftBill } : structuredClone(defaultState.draftBill),
+      members: Array.isArray(parsed.members) && parsed.members.length ? parsed.members : structuredClone(defaultMembers),
       debts: Array.isArray(parsed.debts) ? parsed.debts : [],
     };
   } catch {
     return structuredClone(defaultState);
   }
+}
+
+function loadUserDraft(uid, members) {
+  try {
+    const raw = localStorage.getItem(DRAFT_PREFIX + (uid || "guest"));
+    if (!raw) return makeEmptyDraft(members);
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed.items) || !parsed.items.length) return makeEmptyDraft(members);
+    return parsed;
+  } catch {
+    return makeEmptyDraft(members);
+  }
+}
+
+function saveUserDraft() {
+  localStorage.setItem(DRAFT_PREFIX + (state.activeUserId || "guest"), JSON.stringify(localDraft));
+}
+
+function normalizeUserId(raw) {
+  return String(raw || "")
+    .toLowerCase()
+    .trim()
+    .replace(/^@+/, "")
+    .replace(/[^a-z0-9._]/g, "");
+}
+
+function isUserIdTaken(candidate, excludeMemberId = "") {
+  const clean = normalizeUserId(candidate);
+  if (!clean) return true;
+  return state.members.some(
+    (m) => m.id !== excludeMemberId && normalizeUserId(m.userId) === clean
+  );
 }
 
 function getAdminPin() {
@@ -116,11 +161,18 @@ function saveLocalOnly() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
 }
 
+// Only shared group records (members, debts, inviteCodes) sync to Firestore — never local drafts!
 function saveState() {
   saveLocalOnly();
   if (cloudDocRef && syncMode === "cloud") {
-    const { isLoggedIn, needsInviteCode, activeTab, activeUserId, ...sharedData } = state;
-    setDoc(cloudDocRef, { ...sharedData, updatedAt: Date.now() }, { merge: true }).catch(() => {});
+    const sharedData = {
+      groupCode: state.groupCode,
+      inviteCodes: state.inviteCodes,
+      members: state.members,
+      debts: state.debts,
+      updatedAt: Date.now(),
+    };
+    setDoc(cloudDocRef, sharedData, { merge: true }).catch(() => {});
   }
 }
 
@@ -131,71 +183,6 @@ function findApprovedMemberByGoogle(user) {
     (m) => m.approved && (m.googleEmail || "").toLowerCase().trim() === email
   ) || null;
 }
-
-function connectCloudIfConfigured() {
-  if (unsubscribeCloud) {
-    unsubscribeCloud();
-    unsubscribeCloud = null;
-  }
-  const cfg = getSavedFirebaseConfig();
-  if (!cfg || !cfg.apiKey || !cfg.projectId) {
-    cloudDocRef = null;
-    syncMode = "local";
-    return;
-  }
-
-  try {
-    const app = initializeApp(cfg, "udhar-shared");
-    firebaseAuth = getAuth(app);
-    const db = getFirestore(app);
-    const code = (state.groupCode || "hostel-circle").trim().toLowerCase().replace(/[^a-z0-9-_]/g, "-") || "hostel-circle";
-    cloudDocRef = doc(db, "udhar_groups", code);
-    syncMode = "cloud";
-
-    onAuthStateChanged(firebaseAuth, (u) => {
-      googleUser = u || null;
-      if (googleUser && !state.isLoggedIn && !state.needsInviteCode) {
-        const approved = findApprovedMemberByGoogle(googleUser);
-        if (approved && !approved.isAdmin) {
-          state.activeUserId = approved.id;
-          state.isLoggedIn = true;
-    touchMemberPresence();
-          saveLocalOnly();
-        }
-      }
-      render();
-    });
-
-    unsubscribeCloud = onSnapshot(cloudDocRef, (snap) => {
-      if (snap.exists()) {
-        const remote = snap.data();
-        const nextMembers = Array.isArray(remote.members) && remote.members.length ? remote.members : state.members;
-        const validUser = nextMembers.some((m) => m.id === state.activeUserId)
-          ? state.activeUserId
-          : nextMembers[0].id;
-
-        state = {
-          ...state,
-          activeUserId: validUser,
-          inviteCodes: Array.isArray(remote.inviteCodes) ? remote.inviteCodes : state.inviteCodes,
-          members: nextMembers,
-          debts: Array.isArray(remote.debts) ? remote.debts : state.debts,
-          draftBill: remote.draftBill ? { ...state.draftBill, ...remote.draftBill } : state.draftBill,
-        };
-        saveLocalOnly();
-        render();
-      } else {
-        const { isLoggedIn, needsInviteCode, activeTab, activeUserId, ...sharedData } = state;
-        setDoc(cloudDocRef, { ...sharedData, updatedAt: Date.now() }).catch(() => {});
-      }
-    });
-  } catch {
-    cloudDocRef = null;
-    syncMode = "local";
-  }
-}
-
-let presenceTimer = null;
 
 function touchMemberPresence() {
   if (!state.isLoggedIn || !state.activeUserId) return;
@@ -224,6 +211,71 @@ function startPresenceHeartbeat() {
       touchMemberPresence();
     }
   }, 20000);
+}
+
+function connectCloudIfConfigured() {
+  if (unsubscribeCloud) {
+    unsubscribeCloud();
+    unsubscribeCloud = null;
+  }
+  const cfg = getSavedFirebaseConfig();
+  if (!cfg || !cfg.apiKey || !cfg.projectId) {
+    cloudDocRef = null;
+    syncMode = "local";
+    return;
+  }
+
+  try {
+    const app = initializeApp(cfg, "udhar-shared");
+    firebaseAuth = getAuth(app);
+    const db = getFirestore(app);
+    const code = (state.groupCode || "hostel-circle").trim().toLowerCase().replace(/[^a-z0-9-_]/g, "-") || "hostel-circle";
+    cloudDocRef = doc(db, "udhar_groups", code);
+    syncMode = "cloud";
+
+    onAuthStateChanged(firebaseAuth, (u) => {
+      googleUser = u || null;
+      if (googleUser && !state.isLoggedIn && !state.needsInviteCode && !state.needsUsernameSetup) {
+        const approved = findApprovedMemberByGoogle(googleUser);
+        if (approved && !approved.isAdmin) {
+          state.activeUserId = approved.id;
+          localDraft = loadUserDraft(approved.id, state.members);
+          if (!approved.userId) {
+            state.needsUsernameSetup = true;
+          } else {
+            state.isLoggedIn = true;
+          }
+          saveLocalOnly();
+        }
+      }
+      render();
+    });
+
+    unsubscribeCloud = onSnapshot(cloudDocRef, (snap) => {
+      if (snap.exists()) {
+        const remote = snap.data();
+        const nextMembers = Array.isArray(remote.members) && remote.members.length ? remote.members : state.members;
+        const validUser = nextMembers.some((m) => m.id === state.activeUserId)
+          ? state.activeUserId
+          : nextMembers[0].id;
+
+        state = {
+          ...state,
+          activeUserId: validUser,
+          inviteCodes: Array.isArray(remote.inviteCodes) ? remote.inviteCodes : state.inviteCodes,
+          members: nextMembers,
+          debts: Array.isArray(remote.debts) ? remote.debts : state.debts,
+        };
+        saveLocalOnly();
+        render();
+      } else {
+        saveState();
+      }
+    });
+  } catch {
+    cloudDocRef = null;
+    syncMode = "local";
+  }
 }
 
 function getMemberName(id) {
@@ -294,7 +346,7 @@ function computeItemizedShares(items) {
 }
 
 function createDebtsFromDraft() {
-  const { title, payerId, dueDate, items } = state.draftBill;
+  const { title, payerId, dueDate, items } = localDraft;
   const { totals, breakdowns } = computeItemizedShares(items);
   const createdAt = new Date().toISOString().slice(0, 10);
 
@@ -325,21 +377,14 @@ function createDebtsFromDraft() {
     return;
   }
 
-  state.draftBill.items = [
-    {
-      id: "i_" + Date.now(),
-      name: "",
-      qty: 1,
-      price: 0,
-      participants: state.members.map((m) => m.id),
-    },
-  ];
+  localDraft = makeEmptyDraft(state.members);
+  saveUserDraft();
   state.activeTab = "debts";
   saveState();
   render();
 }
 
-function compressImageToDataUrl(file, maxSize = 320) {
+function compressImageToDataUrl(file, maxSize = 280) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
@@ -350,7 +395,7 @@ function compressImageToDataUrl(file, maxSize = 320) {
         canvas.width = Math.round(img.width * scale);
         canvas.height = Math.round(img.height * scale);
         canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL("image/jpeg", 0.75));
+        resolve(canvas.toDataURL("image/jpeg", 0.78));
       };
       img.onerror = reject;
       img.src = reader.result;
@@ -361,18 +406,63 @@ function compressImageToDataUrl(file, maxSize = 320) {
 }
 
 function statusLabel(status) {
-  if (status === "settled") return "Paid";
-  if (status === "verification_requested") return "Waiting Check";
+  if (status === "settled") return "Settled";
+  if (status === "cash_requested") return "Cash Sent (Check)";
   return "Unpaid";
+}
+
+function renderAvatar(member, large = false) {
+  const cls = large ? "avatar-lg" : "avatar-sm";
+  if (member?.avatarDataUrl) {
+    return `<img class="${cls}" src="${member.avatarDataUrl}" alt="${member.name}" />`;
+  }
+  const initial = (member?.name || "U").trim().charAt(0).toUpperCase();
+  return `<span class="${cls}">${initial}</span>`;
 }
 
 function renderLogo() {
   return `
     <svg class="logo-mark" viewBox="0 0 40 40" fill="none" aria-hidden="true">
-      <rect x="2" y="2" width="36" height="36" rx="11" fill="#1C2541" stroke="#5BC0DE" stroke-width="1.5"/>
-      <path d="M12 12v9a8 8 0 0 0 16 0v-9" stroke="#F4D6B0" stroke-width="2.6" stroke-linecap="round"/>
-      <circle cx="20" cy="28" r="2.5" fill="#D97706"/>
+      <rect x="2" y="2" width="36" height="36" rx="11" fill="#141E36" stroke="#F97316" stroke-width="1.8"/>
+      <path d="M12 12v9a8 8 0 0 0 16 0v-9" stroke="#FFF7ED" stroke-width="2.6" stroke-linecap="round"/>
+      <circle cx="20" cy="28" r="2.6" fill="#F97316"/>
     </svg>
+  `;
+}
+
+function renderUsernameSetupScreen() {
+  const member = state.members.find((m) => m.id === state.activeUserId) || state.members[0];
+  const suggested = normalizeUserId(member?.userId || member?.name || "");
+
+  return `
+    <div class="login-wrap">
+      <div class="login-hero">
+        ${renderLogo()}
+        <div>
+          <div class="login-title">Choose Your @userId</div>
+          <div class="login-sub">Pick a unique username so friends can recognize you.</div>
+        </div>
+      </div>
+
+      <div class="field-row">
+        <label class="fld field-span-2">
+          Display Name
+          <input id="setupDisplayNameInput" type="text" value="${member?.name || ""}" placeholder="Your name" />
+        </label>
+        <label class="fld field-span-2">
+          Unique User ID (no duplicates allowed)
+          <input id="setupUserIdInput" type="text" value="${suggested}" placeholder="e.g. rohan09" style="text-transform:lowercase;" />
+        </label>
+      </div>
+
+      <div id="userIdHint" style="font-size:0.82rem; color:var(--text-muted); margin-bottom:14px;">
+        Letters, numbers, dots, and underscores only.
+      </div>
+
+      <button type="button" class="act act-primary" id="saveUsernameSetupBtn">
+        Save Username & Continue
+      </button>
+    </div>
   `;
 }
 
@@ -395,7 +485,7 @@ function renderInviteGateScreen() {
 
       <div class="field-row">
         <label class="fld field-span-2">
-          Your Name (shown on bills)
+          Your Name
           <input id="gateNameInput" type="text" placeholder="Enter your name" value="${defaultName}" />
         </label>
         <label class="fld field-span-2">
@@ -405,7 +495,7 @@ function renderInviteGateScreen() {
       </div>
 
       <button type="button" class="act act-primary" id="verifyInviteBtn">
-        Verify Code & Enter
+        Verify Code & Continue
       </button>
 
       <div style="margin-top:14px;">
@@ -418,6 +508,9 @@ function renderInviteGateScreen() {
 function renderLoginScreen() {
   if (state.needsInviteCode) {
     return renderInviteGateScreen();
+  }
+  if (state.needsUsernameSetup) {
+    return renderUsernameSetupScreen();
   }
 
   return `
@@ -445,23 +538,31 @@ function renderLoginScreen() {
             <button type="button" class="act act-primary" id="googleAuthBtn">
               Sign In with Google
             </button>
-            <p style="font-size:0.84rem; color:var(--text-muted); margin-top:12px;">
-              Sign in with your Google account. First-time members will enter an invite code from the Admin.
-            </p>
+
+            <div class="block-gap">
+              <div class="section-head">
+                <h2>Or Sign In with @userId</h2>
+                <span>Approved members</span>
+              </div>
+              <div style="display:flex; gap:8px;">
+                <input id="loginUserIdInput" type="text" placeholder="Enter your @userId (e.g. manav)" style="text-transform:lowercase;" />
+                <button type="button" class="act act-warn" id="userIdLoginBtn" style="width:auto; white-space:nowrap;">Enter</button>
+              </div>
+            </div>
           `
           : `
             <button type="button" class="act act-primary" id="googleAuthBtn">
               Sign Up with Google
             </button>
             <p style="font-size:0.84rem; color:var(--text-muted); margin-top:12px;">
-              Create your account with Google, then enter the invite code provided by your Admin to join the group.
+              Sign up with Google, enter your Admin's invite code, and pick your unique @userId.
             </p>
           `
       }
 
       <div class="block-gap" style="display:flex; justify-content:space-between; align-items:center;">
         <span style="font-size:0.82rem; color:var(--text-muted);">Group Admin?</span>
-        <button type="button" class="act act-sky act-sm" id="adminDirectLoginBtn">Admin PIN Login</button>
+        <button type="button" class="act act-sm" id="adminDirectLoginBtn">Admin PIN Login</button>
       </div>
     </div>
   `;
@@ -490,8 +591,8 @@ function render() {
     .filter((d) => d.payerId === activeUser.id)
     .reduce((sum, d) => sum + d.amount, 0);
 
-  const { totals: previewTotals } = computeItemizedShares(state.draftBill.items);
-  const syncLabel = syncMode === "cloud" ? `Live \u00B7 ${state.groupCode}` : "Offline";
+  const { totals: previewTotals } = computeItemizedShares(localDraft.items);
+  const syncLabel = syncMode === "cloud" ? `Live \u00B7 @${activeUser.userId || activeUser.name.toLowerCase()}` : "Offline";
 
   root.innerHTML = `
     <div class="page">
@@ -504,7 +605,10 @@ function render() {
           </div>
         </div>
         <div class="header-right">
-          <span class="who-pill">${activeUser.name}</span>
+          <button type="button" class="who-pill" data-tab="profile">
+            ${renderAvatar(activeUser, false)}
+            <span>${activeUser.name}</span>
+          </button>
           <button type="button" class="act act-sm" id="logoutBtn">Log Out</button>
         </div>
       </header>
@@ -522,27 +626,29 @@ function render() {
 
       ${state.activeTab === "split" ? renderSplitView(previewTotals) : ""}
       ${state.activeTab === "debts" ? renderDebtsView(activeUser.id, isAdmin) : ""}
-      ${state.activeTab === "admin" ? renderAdminView(isAdmin) : ""}
+      ${state.activeTab === "profile" ? renderProfileView(activeUser) : ""}
+      ${state.activeTab === "settings" ? renderSettingsView(isAdmin) : ""}
     </div>
 
     <nav class="bottom-bar">
-      <button type="button" class="tab-btn ${state.activeTab === "split" ? "active" : ""}" data-tab="split">Split Bill</button>
+      <button type="button" class="tab-btn ${state.activeTab === "split" ? "active" : ""}" data-tab="split">Split</button>
       <button type="button" class="tab-btn ${state.activeTab === "debts" ? "active" : ""}" data-tab="debts">Dues (${openDebts.length})</button>
-      <button type="button" class="tab-btn ${state.activeTab === "admin" ? "active" : ""}" data-tab="admin">People & Sync</button>
+      <button type="button" class="tab-btn ${state.activeTab === "profile" ? "active" : ""}" data-tab="profile">Profile</button>
+      <button type="button" class="tab-btn ${state.activeTab === "settings" ? "active" : ""}" data-tab="settings">Settings</button>
     </nav>
   `;
 
   bindAppEvents(isAdmin);
-  if (state.isLoggedIn && !presenceTimer) startPresenceHeartbeat();
   hydrateAutoQrs();
+  if (state.isLoggedIn && !presenceTimer) startPresenceHeartbeat();
 }
 
 function renderSplitView(previewTotals) {
-  if (state.members.length && !state.members.some((m) => m.id === state.draftBill.payerId)) {
-    state.draftBill.payerId = state.members[0].id;
+  if (state.members.length && !state.members.some((m) => m.id === localDraft.payerId)) {
+    localDraft.payerId = state.activeUserId || state.members[0].id;
   }
 
-  const b = state.draftBill;
+  const b = localDraft;
   const grandTotal = b.items.reduce(
     (sum, it) => sum + round2((Number(it.qty) || 1) * (Number(it.price) || 0)),
     0
@@ -551,7 +657,7 @@ function renderSplitView(previewTotals) {
   return `
     <div>
       <div class="section-head">
-        <h2>Split a Bill</h2>
+        <h2>Split a Bill (Private Draft)</h2>
         <span>Total \u20B9${round2(grandTotal)}</span>
       </div>
 
@@ -561,7 +667,7 @@ function renderSplitView(previewTotals) {
           <input id="billTitle" type="text" placeholder="Snacks, Chai, Dinner" value="${b.title}" />
         </label>
         <label class="fld">
-          Who paid?
+          Who paid the whole bill?
           <select id="billPayer">
             ${state.members
               .map((m) => `<option value="${m.id}" ${m.id === b.payerId ? "selected" : ""}>${m.name}</option>`)
@@ -605,7 +711,7 @@ function renderSplitView(previewTotals) {
               </div>
 
               <div class="pick-bar">
-                <span>Who had this?</span>
+                <span>Who had this? (Only you see this until saved)</span>
                 <button type="button" class="ghost-link" data-toggle-all="${idx}">
                   ${allSelected ? "Uncheck all" : "Check everyone"}
                 </button>
@@ -639,7 +745,7 @@ function renderSplitView(previewTotals) {
         ${state.members
           .map((m) => {
             const amt = previewTotals[m.id] || 0;
-            const note = m.id === b.payerId ? "paid bill" : `to ${getMemberName(b.payerId)}`;
+            const note = m.id === b.payerId ? "paid whole bill" : `to ${getMemberName(b.payerId)}`;
             return `
               <div class="share-row">
                 <span>${m.name} (${note})</span>
@@ -650,7 +756,7 @@ function renderSplitView(previewTotals) {
           .join("")}
       </div>
 
-      <button type="button" class="act act-primary" id="createDebtsBtn">Save & Split Bill</button>
+      <button type="button" class="act act-primary" id="createDebtsBtn">Save & Share Bill with Group</button>
     </div>
   `;
 }
@@ -667,13 +773,16 @@ function renderDebtsView(currentUserId, isAdmin) {
   return `
     <div>
       <div class="section-head">
-        <h2>Dues & QR</h2>
+        <h2>Dues & Payments</h2>
         <span>${state.debts.length} bills</span>
       </div>
       ${state.debts
         .map((d) => {
-          const isReceiver = isAdmin || d.payerId === currentUserId;
+          const isWholeBillPayer = d.payerId === currentUserId;
+          const canSettle = isWholeBillPayer || isAdmin;
           const isDebtor = d.debtorId === currentUserId;
+          const upiUri = buildUpiUri(d);
+
           return `
             <div class="debt-row">
               <div class="debt-head">
@@ -693,56 +802,49 @@ function renderDebtsView(currentUserId, isAdmin) {
                 ${(d.itemsBreakdown || []).join(" \u00B7 ")}
               </div>
 
-              ${(() => {
-                const upiUri = buildUpiUri(d);
-                if (d.fixedQrDataUrl) {
-                  return `
+              ${
+                d.status !== "settled" && (upiUri || d.fixedQrDataUrl)
+                  ? `
+                    <div class="pay-link-row">
+                      ${
+                        upiUri
+                          ? `<a href="${upiUri}" class="upi-hyperlink">Pay \u20B9${d.amount} using QR / UPI App \u2197</a>`
+                          : ""
+                      }
+                    </div>
                     <div class="qr-strip">
-                      <img src="${d.fixedQrDataUrl}" alt="Fixed \u20B9${d.amount} QR" />
+                      ${
+                        d.fixedQrDataUrl
+                          ? `<img src="${d.fixedQrDataUrl}" alt="Fixed \u20B9${d.amount} QR" />`
+                          : `<img data-auto-qr="${d.id}" alt="UPI QR \u20B9${d.amount}" />`
+                      }
                       <div style="font-size:0.82rem; color:var(--text-soft);">
-                        Pay exact <b>\u20B9${d.amount}</b> to <b>${getMemberName(d.payerId)}</b>.
+                        Pay exact <b>\u20B9${d.amount}</b> to <b>${getMemberName(d.payerId)}</b>${getMemberUpi(d.payerId) ? ` (${getMemberUpi(d.payerId)})` : ""}.
                       </div>
                     </div>
-                  `;
-                }
-                if (upiUri && d.status !== "settled") {
-                  return `
-                    <div class="qr-strip">
-                      <img data-auto-qr="${d.id}" alt="UPI QR \u20B9${d.amount}" />
-                      <div style="font-size:0.82rem; color:var(--text-soft);">
-                        <div>Scan or tap below to pay exact <b>\u20B9${d.amount}</b> to <b>${getMemberName(d.payerId)}</b> (${getMemberUpi(d.payerId)}).</div>
-                        <a href="${upiUri}" class="act act-primary act-sm" style="margin-top:8px; text-decoration:none; display:inline-flex;">
-                          Pay \u20B9${d.amount} in UPI App
-                        </a>
-                      </div>
-                    </div>
-                  `;
-                }
-                return "";
-              })()}
+                  `
+                  : ""
+              }
 
               <div class="btn-group">
                 ${
-                  isReceiver && d.status !== "settled"
+                  isDebtor && d.status === "pending"
+                    ? `<button type="button" class="act act-warn act-sm" data-cash-request="${d.id}">Pay in Cash (Send Request)</button>`
+                    : ""
+                }
+                ${
+                  canSettle && d.status !== "settled"
+                    ? `<button type="button" class="act act-ok act-sm" data-settle="${d.id}">Settled (Got Money)</button>`
+                    : ""
+                }
+                ${
+                  canSettle && d.status !== "settled"
                     ? `
-                      <label class="act act-sky act-sm" style="cursor:pointer;">
-                        ${d.fixedQrDataUrl ? "Change QR" : `Add \u20B9${d.amount} QR`}
+                      <label class="act act-sm" style="cursor:pointer;">
+                        ${d.fixedQrDataUrl ? "Change QR" : "Upload Custom QR"}
                         <input type="file" accept="image/*" data-qr-upload="${d.id}" hidden />
                       </label>
                     `
-                    : ""
-                }
-                ${
-                  (isDebtor || isReceiver) && d.status === "pending"
-                    ? `
-                      <button type="button" class="act act-warn act-sm" data-mark-paid="${d.id}:qr">Paid by QR</button>
-                      <button type="button" class="act act-warn act-sm" data-mark-paid="${d.id}:cash">Paid Cash</button>
-                    `
-                    : ""
-                }
-                ${
-                  isReceiver && d.status !== "settled"
-                    ? `<button type="button" class="act act-ok act-sm" data-settle="${d.id}">Confirm Money Got</button>`
                     : ""
                 }
                 ${
@@ -759,22 +861,53 @@ function renderDebtsView(currentUserId, isAdmin) {
   `;
 }
 
-function renderAdminView(isAdmin) {
+function renderProfileView(user) {
+  return `
+    <div>
+      <div class="profile-hero">
+        ${renderAvatar(user, true)}
+        <div>
+          <div style="font-size:1.2rem; font-weight:800;">${user.name}</div>
+          <div style="font-size:0.86rem; color:#fb923c; font-weight:700;">@${user.userId || "not-set"}</div>
+          <div style="font-size:0.8rem; color:var(--text-muted); margin-top:2px;">
+            ${user.googleEmail || (user.isAdmin ? "Group Admin" : "Group Member")}
+          </div>
+          <div style="margin-top:8px;">
+            <label class="act act-warn act-sm" style="cursor:pointer;">
+              Change Profile Picture
+              <input type="file" accept="image/*" id="avatarUploadInput" hidden />
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="field-row">
+        <label class="fld field-span-2">
+          Display Name
+          <input id="profileNameInput" type="text" value="${user.name}" />
+        </label>
+        <label class="fld field-span-2">
+          Unique @userId (no duplicates)
+          <input id="profileUserIdInput" type="text" value="${user.userId || ""}" placeholder="e.g. vatsal09" style="text-transform:lowercase;" />
+        </label>
+        <label class="fld field-span-2">
+          My UPI ID (so friends get a direct Pay using QR link)
+          <input id="myUpiInput" type="text" placeholder="e.g. yourname@okicici or 9876543210@ybl" value="${user.upiId || ""}" />
+        </label>
+      </div>
+
+      <button type="button" class="act act-primary" id="saveProfileBtn">Save Profile</button>
+    </div>
+  `;
+}
+
+function renderSettingsView(isAdmin) {
   const savedCfg = getSavedFirebaseConfig();
   const activeUser = state.members.find((m) => m.id === state.activeUserId);
   const canUnlockAdmin = Boolean(activeUser?.isAdmin) && !isAdmin;
 
   return `
     <div>
-      <div class="section-head">
-        <h2>My UPI ID (Receive Payments)</h2>
-        <span>${getMemberUpi(state.activeUserId) ? "Saved" : "Not set"}</span>
-      </div>
-      <div style="display:flex; gap:8px; margin-bottom:18px;">
-        <input id="myUpiInput" type="text" placeholder="e.g. yourname@okicici or 9876543210@ybl" value="${getMemberUpi(state.activeUserId)}" />
-        <button type="button" class="act act-sky" id="saveMyUpiBtn" style="width:auto; white-space:nowrap;">Save UPI</button>
-      </div>
-
       <div class="section-head">
         <h2>Group People</h2>
         <span>${state.members.length} members</span>
@@ -796,7 +929,7 @@ function renderAdminView(isAdmin) {
           .map(
             (m) => `
             <span class="chip ${m.isAdmin ? "on" : ""}">
-              ${m.name} \u00B7 ${getPresenceLabel(m)}${m.isAdmin ? " \u00B7 Admin" : ""}
+              ${m.name} (@${m.userId || m.name.toLowerCase()}) \u00B7 ${getPresenceLabel(m)}
               ${
                 isAdmin && !m.isAdmin
                   ? `<button type="button" class="ghost-link" style="color:inherit; padding:0 2px;" data-remove-member="${m.id}">\u2715</button>`
@@ -812,7 +945,7 @@ function renderAdminView(isAdmin) {
         canUnlockAdmin
           ? `
             <div class="block-gap">
-              <button type="button" class="act act-sky act-sm" id="unlockPinBtn">Unlock Admin Controls</button>
+              <button type="button" class="act act-warn act-sm" id="unlockPinBtn">Unlock Admin Controls</button>
             </div>
           `
           : ""
@@ -851,7 +984,7 @@ function renderAdminView(isAdmin) {
                         .join("")}
                     </div>
                   `
-                  : `<div style="font-size:0.82rem; color:var(--text-muted);">No active codes yet. Tap Generate Random Code.</div>`
+                  : `<div style="font-size:0.82rem; color:var(--text-muted);">No active codes yet.</div>`
               }
             </div>
 
@@ -945,9 +1078,14 @@ function bindLoginEvents() {
           if (!ok) return;
         }
         state.activeUserId = approved.id;
-        state.isLoggedIn = true;
-    touchMemberPresence();
+        localDraft = loadUserDraft(approved.id, state.members);
         state.needsInviteCode = false;
+        if (!approved.userId) {
+          state.needsUsernameSetup = true;
+        } else {
+          state.isLoggedIn = true;
+          touchMemberPresence();
+        }
         saveLocalOnly();
         render();
       } else {
@@ -962,14 +1100,42 @@ function bindLoginEvents() {
     }
   });
 
+  document.getElementById("userIdLoginBtn")?.addEventListener("click", () => {
+    const typed = normalizeUserId(document.getElementById("loginUserIdInput")?.value || "");
+    if (!typed) {
+      window.alert("Enter your @userId first.");
+      return;
+    }
+    const member = state.members.find((m) => normalizeUserId(m.userId) === typed);
+    if (!member) {
+      window.alert("No member found with that @userId.");
+      return;
+    }
+    if (!member.approved && !member.isAdmin) {
+      window.alert("This account is not activated yet. Sign up with Google + Admin Invite Code first.");
+      return;
+    }
+    if (member.isAdmin && !isAdminUnlocked()) {
+      if (!verifyAdminPin(`Enter 4-digit Admin PIN for ${member.name}:`)) return;
+    }
+    state.activeUserId = member.id;
+    localDraft = loadUserDraft(member.id, state.members);
+    state.isLoggedIn = true;
+    touchMemberPresence();
+    saveLocalOnly();
+    render();
+  });
+
   document.getElementById("adminDirectLoginBtn")?.addEventListener("click", () => {
     const adminMember = state.members.find((m) => m.isAdmin) || state.members[0];
     if (!adminMember) return;
     if (!verifyAdminPin(`Enter 4-digit Admin PIN for ${adminMember.name}:`)) return;
     state.activeUserId = adminMember.id;
+    localDraft = loadUserDraft(adminMember.id, state.members);
     state.isLoggedIn = true;
-    touchMemberPresence();
     state.needsInviteCode = false;
+    state.needsUsernameSetup = false;
+    touchMemberPresence();
     saveLocalOnly();
     render();
   });
@@ -995,10 +1161,8 @@ function bindLoginEvents() {
     const finalName = typedName || fallbackName;
     const email = (googleUser?.email || "").toLowerCase().trim();
 
-    // Consume the one-time invite code
     state.inviteCodes.splice(matchIndex, 1);
 
-    // Match an existing unapproved member by name or create a new member
     const existingByName = state.members.find(
       (m) => !m.isAdmin && m.name.toLowerCase().trim() === finalName.toLowerCase()
     );
@@ -1012,15 +1176,44 @@ function bindLoginEvents() {
       memberId = "u_" + Date.now().toString(36);
       state.members.push({
         id: memberId,
+        userId: "",
         name: finalName,
         isAdmin: false,
         approved: true,
         googleEmail: email,
+        upiId: "",
+        avatarDataUrl: "",
       });
     }
 
     state.activeUserId = memberId;
+    localDraft = loadUserDraft(memberId, state.members);
     state.needsInviteCode = false;
+    state.needsUsernameSetup = true;
+    saveState();
+    render();
+  });
+
+  document.getElementById("saveUsernameSetupBtn")?.addEventListener("click", () => {
+    const rawUid = document.getElementById("setupUserIdInput")?.value || "";
+    const cleanUid = normalizeUserId(rawUid);
+    const displayName = (document.getElementById("setupDisplayNameInput")?.value || "").trim();
+
+    if (cleanUid.length < 3) {
+      window.alert("Username (@userId) must be at least 3 characters (letters, numbers, dot, underscore).");
+      return;
+    }
+    if (isUserIdTaken(cleanUid, state.activeUserId)) {
+      window.alert(`@${cleanUid} is already taken by another member! Choose a different username.`);
+      return;
+    }
+
+    state.members = state.members.map((m) =>
+      m.id === state.activeUserId
+        ? { ...m, userId: cleanUid, name: displayName || m.name, approved: true }
+        : m
+    );
+    state.needsUsernameSetup = false;
     state.isLoggedIn = true;
     touchMemberPresence();
     saveState();
@@ -1033,6 +1226,7 @@ function bindLoginEvents() {
     }
     googleUser = null;
     state.needsInviteCode = false;
+    state.needsUsernameSetup = false;
     saveLocalOnly();
     render();
   });
@@ -1046,6 +1240,7 @@ function bindAppEvents(isAdmin) {
     googleUser = null;
     state.isLoggedIn = false;
     state.needsInviteCode = false;
+    state.needsUsernameSetup = false;
     saveLocalOnly();
     render();
   });
@@ -1058,34 +1253,35 @@ function bindAppEvents(isAdmin) {
     });
   });
 
+  // Private Local Draft Handlers (never synced until Save & Share)
   document.getElementById("billTitle")?.addEventListener("input", (e) => {
-    state.draftBill.title = e.target.value;
-    saveState();
+    localDraft.title = e.target.value;
+    saveUserDraft();
   });
 
   document.getElementById("billPayer")?.addEventListener("change", (e) => {
-    state.draftBill.payerId = e.target.value;
-    saveState();
+    localDraft.payerId = e.target.value;
+    saveUserDraft();
     render();
   });
 
   document.getElementById("billDue")?.addEventListener("change", (e) => {
-    state.draftBill.dueDate = e.target.value;
-    saveState();
+    localDraft.dueDate = e.target.value;
+    saveUserDraft();
   });
 
   document.querySelectorAll("[data-item-name]").forEach((inp) => {
     inp.addEventListener("input", (e) => {
-      state.draftBill.items[Number(e.target.dataset.itemName)].name = e.target.value;
-      saveState();
+      localDraft.items[Number(e.target.dataset.itemName)].name = e.target.value;
+      saveUserDraft();
     });
   });
 
   document.querySelectorAll("[data-item-qty]").forEach((inp) => {
     inp.addEventListener("change", (e) => {
       const idx = Number(e.target.dataset.itemQty);
-      state.draftBill.items[idx].qty = Math.max(1, Number(e.target.value) || 1);
-      saveState();
+      localDraft.items[idx].qty = Math.max(1, Number(e.target.value) || 1);
+      saveUserDraft();
       render();
     });
   });
@@ -1093,8 +1289,8 @@ function bindAppEvents(isAdmin) {
   document.querySelectorAll("[data-item-price]").forEach((inp) => {
     inp.addEventListener("change", (e) => {
       const idx = Number(e.target.dataset.itemPrice);
-      state.draftBill.items[idx].price = Math.max(0, Number(e.target.value) || 0);
-      saveState();
+      localDraft.items[idx].price = Math.max(0, Number(e.target.value) || 0);
+      saveUserDraft();
       render();
     });
   });
@@ -1103,11 +1299,11 @@ function bindAppEvents(isAdmin) {
     chip.addEventListener("click", () => {
       const [idxStr, uid] = chip.dataset.toggleP.split(":");
       const idx = Number(idxStr);
-      const list = state.draftBill.items[idx].participants;
-      state.draftBill.items[idx].participants = list.includes(uid)
+      const list = localDraft.items[idx].participants;
+      localDraft.items[idx].participants = list.includes(uid)
         ? list.filter((id) => id !== uid)
         : [...list, uid];
-      saveState();
+      saveUserDraft();
       render();
     });
   });
@@ -1116,55 +1312,44 @@ function bindAppEvents(isAdmin) {
     btn.addEventListener("click", () => {
       const idx = Number(btn.dataset.toggleAll);
       const all = state.members.map((m) => m.id);
-      const current = state.draftBill.items[idx].participants;
-      state.draftBill.items[idx].participants = current.length === all.length ? [] : all;
-      saveState();
+      const current = localDraft.items[idx].participants;
+      localDraft.items[idx].participants = current.length === all.length ? [] : all;
+      saveUserDraft();
       render();
     });
   });
 
   document.querySelectorAll("[data-remove-item]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      state.draftBill.items.splice(Number(btn.dataset.removeItem), 1);
-      saveState();
+      localDraft.items.splice(Number(btn.dataset.removeItem), 1);
+      saveUserDraft();
       render();
     });
   });
 
   document.getElementById("addItemBtn")?.addEventListener("click", () => {
-    state.draftBill.items.push({
+    localDraft.items.push({
       id: "i_" + Date.now(),
       name: "",
       qty: 1,
       price: 0,
       participants: state.members.map((m) => m.id),
     });
-    saveState();
+    saveUserDraft();
     render();
   });
 
   document.getElementById("createDebtsBtn")?.addEventListener("click", createDebtsFromDraft);
 
-  document.querySelectorAll("[data-qr-upload]").forEach((input) => {
-    input.addEventListener("change", async (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      const debt = state.debts.find((d) => d.id === input.dataset.qrUpload);
-      if (!debt) return;
-      debt.fixedQrDataUrl = await compressImageToDataUrl(file);
-      saveState();
-      render();
-    });
-  });
-
-  document.querySelectorAll("[data-mark-paid]").forEach((btn) => {
+  // Dues & Settlement Handlers
+  document.querySelectorAll("[data-cash-request]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const [id, method] = btn.dataset.markPaid.split(":");
-      const debt = state.debts.find((d) => d.id === id);
+      const debt = state.debts.find((d) => d.id === btn.dataset.cashRequest);
       if (!debt) return;
-      debt.method = method;
-      debt.status = "verification_requested";
+      debt.method = "cash";
+      debt.status = "cash_requested";
       saveState();
+      window.alert(`Cash payment request sent to ${getMemberName(debt.payerId)}.`);
       render();
     });
   });
@@ -1173,7 +1358,23 @@ function bindAppEvents(isAdmin) {
     btn.addEventListener("click", () => {
       const debt = state.debts.find((d) => d.id === btn.dataset.settle);
       if (!debt) return;
+      if (debt.payerId !== state.activeUserId && !isAdmin) {
+        window.alert(`Only ${getMemberName(debt.payerId)} (who paid the whole bill) can mark this settled.`);
+        return;
+      }
       debt.status = "settled";
+      saveState();
+      render();
+    });
+  });
+
+  document.querySelectorAll("[data-qr-upload]").forEach((input) => {
+    input.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const debt = state.debts.find((d) => d.id === input.dataset.qrUpload);
+      if (!debt) return;
+      debt.fixedQrDataUrl = await compressImageToDataUrl(file, 300);
       saveState();
       render();
     });
@@ -1188,30 +1389,70 @@ function bindAppEvents(isAdmin) {
     });
   });
 
-  document.getElementById("saveMyUpiBtn")?.addEventListener("click", () => {
-    const val = (document.getElementById("myUpiInput")?.value || "").trim();
-    if (val && !val.includes("@")) {
-      window.alert("Enter a valid UPI ID containing '@' (for example: name@okicici).");
-      return;
-    }
+  // Profile Section Handlers
+  document.getElementById("avatarUploadInput")?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const dataUrl = await compressImageToDataUrl(file, 180);
     state.members = state.members.map((m) =>
-      m.id === state.activeUserId ? { ...m, upiId: val } : m
+      m.id === state.activeUserId ? { ...m, avatarDataUrl: dataUrl } : m
     );
     saveState();
-    window.alert(val ? "UPI ID saved! Friends can now pay you directly." : "UPI ID cleared.");
     render();
   });
 
+  document.getElementById("saveProfileBtn")?.addEventListener("click", () => {
+    const nextName = (document.getElementById("profileNameInput")?.value || "").trim();
+    const nextUid = normalizeUserId(document.getElementById("profileUserIdInput")?.value || "");
+    const nextUpi = (document.getElementById("myUpiInput")?.value || "").trim();
+
+    if (!nextName) {
+      window.alert("Display name cannot be empty.");
+      return;
+    }
+    if (nextUid.length < 3) {
+      window.alert("User ID must be at least 3 characters.");
+      return;
+    }
+    if (isUserIdTaken(nextUid, state.activeUserId)) {
+      window.alert(`@${nextUid} is already used by another member. Choose a unique @userId.`);
+      return;
+    }
+    if (nextUpi && !nextUpi.includes("@")) {
+      window.alert("Enter a valid UPI ID containing '@' (e.g. name@okicici).");
+      return;
+    }
+
+    state.members = state.members.map((m) =>
+      m.id === state.activeUserId
+        ? { ...m, name: nextName, userId: nextUid, upiId: nextUpi }
+        : m
+    );
+    saveState();
+    window.alert("Profile saved!");
+    render();
+  });
+
+  // Settings & Admin Handlers
   document.getElementById("addMemberBtn")?.addEventListener("click", () => {
     if (!isAdmin) return;
     const inp = document.getElementById("newMemberName");
     const name = inp?.value.trim();
     if (!name) return;
+    let baseUid = normalizeUserId(name) || "member";
+    let candidate = baseUid;
+    let counter = 2;
+    while (isUserIdTaken(candidate)) {
+      candidate = `${baseUid}${counter++}`;
+    }
     state.members.push({
       id: "u_" + Date.now().toString(36),
+      userId: candidate,
       name,
       isAdmin: false,
       approved: false,
+      upiId: "",
+      avatarDataUrl: "",
     });
     saveState();
     render();
@@ -1222,9 +1463,10 @@ function bindAppEvents(isAdmin) {
       if (!isAdmin) return;
       const mid = btn.dataset.removeMember;
       state.members = state.members.filter((m) => m.id !== mid);
-      state.draftBill.items.forEach((it) => {
+      localDraft.items.forEach((it) => {
         it.participants = it.participants.filter((id) => id !== mid);
       });
+      saveUserDraft();
       if (state.activeUserId === mid) state.activeUserId = state.members[0]?.id || "u_vatsal";
       saveState();
       render();
@@ -1331,6 +1573,8 @@ function bindAppEvents(isAdmin) {
 
   document.getElementById("resetDemoBtn")?.addEventListener("click", () => {
     state = structuredClone(defaultState);
+    localDraft = makeEmptyDraft(state.members);
+    saveUserDraft();
     saveState();
     render();
   });
