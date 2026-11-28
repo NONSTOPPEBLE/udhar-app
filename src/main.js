@@ -292,6 +292,9 @@ function render() {
 }
 
 function renderSplitView(previewTotals) {
+  if (state.members.length && !state.members.some((m) => m.id === state.draftBill.payerId)) {
+    state.draftBill.payerId = state.members[0].id;
+  }
   const b = state.draftBill;
   const grandTotal = b.items.reduce(
     (sum, it) => sum + round2((Number(it.qty) || 1) * (Number(it.price) || 0)),
@@ -522,7 +525,7 @@ function renderAdminView(isAdmin) {
               ${m.name}${m.isAdmin ? " Â· Admin" : ""}
               ${
                 isAdmin && !m.isAdmin
-                  ? `<button type="button" class="ghost-link" style="color:inherit; padding:0 2px;" data-remove-member="${m.id}">âœ•</button>`
+                  ? `<button type="button" class="ghost-link" style="color:inherit; padding:0 2px;" data-remove-member="${m.id}">\u2715</button>`
                   : ""
               }
             </span>
