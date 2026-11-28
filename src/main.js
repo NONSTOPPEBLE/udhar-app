@@ -1,6 +1,7 @@
 import "./style.css";
 import { initializeApp } from "firebase/app";
 import { getFirestore, doc, onSnapshot, setDoc } from "firebase/firestore";
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "firebase/auth";
 
 const STORAGE_KEY = "udhar_ledger_v5";
 const SYNC_CFG_KEY = "udhar_firebase_cfg_v1";
@@ -45,6 +46,28 @@ let state = loadState();
 let cloudDocRef = null;
 let syncMode = "local";
 let unsubscribeCloud = null;
+let firebaseAuth = null;
+let googleUser = null;
+
+function matchMemberByGoogle(user) {
+  if (!user) return null;
+  const email = (user.email || "").toLowerCase().trim();
+  const displayFirst = (user.displayName || "").toLowerCase().trim().split(/\s+/)[0];
+
+  const byEmail = state.members.find((m) => (m.googleEmail || "").toLowerCase().trim() === email);
+  if (byEmail) return byEmail;
+
+  const byName = state.members.find((m) => m.name.toLowerCase().trim() === displayFirst);
+  return byName || null;
+}
+
+function linkCurrentGoogleToMember(memberId) {
+  if (!googleUser || !googleUser.email) return;
+  state.members = state.members.map((m) =>
+    m.id === memberId ? { ...m, googleEmail: googleUser.email.toLowerCase().trim() } : m
+  );
+  saveState();
+}
 
 function loadState() {
   try {
@@ -121,6 +144,19 @@ function connectCloudIfConfigured() {
 
   try {
     const app = initializeApp(cfg, "udhar-shared");
+    firebaseAuth = getAuth(app);
+    onAuthStateChanged(firebaseAuth, (u) => {
+      googleUser = u || null;
+      if (googleUser && !state.isLoggedIn) {
+        const matched = matchMemberByGoogle(googleUser);
+        if (matched && !matched.isAdmin) {
+          state.activeUserId = matched.id;
+          state.isLoggedIn = true;
+          saveLocalOnly();
+        }
+      }
+      render();
+    });
     const db = getFirestore(app);
     const code = (state.groupCode || "hostel-circle").trim().toLowerCase().replace(/[^a-z0-9-_]/g, "-") || "hostel-circle";
     cloudDocRef = doc(db, "udhar_groups", code);
@@ -272,18 +308,33 @@ function renderLogo() {
 }
 
 function renderLoginScreen() {
+  const googleBadge = googleUser
+    ? `Signed in as ${googleUser.email}`
+    : "Sign in with Google or tap your name";
+
   return `
     <div class="login-wrap">
       <div class="login-hero">
         ${renderLogo()}
         <div>
           <div class="login-title">UDHAR</div>
-          <div class="login-sub">Tap your name to open your bills and dues.</div>
+          <div class="login-sub">${googleBadge}</div>
         </div>
       </div>
 
+      <div style="margin-bottom: 18px;">
+        <button type="button" class="act act-primary" id="googleLoginBtn">
+          Continue with Google
+        </button>
+        ${
+          googleUser
+            ? `<button type="button" class="ghost-link" id="googleSignOutBtn" style="margin-top:6px;">Sign out of Google</button>`
+            : ""
+        }
+      </div>
+
       <div class="section-head">
-        <h2>Who are you?</h2>
+        <h2>${googleUser ? "Link / Pick Your Name" : "Or Tap Your Name"}</h2>
         <span>${state.members.length} people</span>
       </div>
 
@@ -302,7 +353,6 @@ function renderLoginScreen() {
     </div>
   `;
 }
-
 function render() {
   const root = document.getElementById("app");
   if (!state.isLoggedIn) {
@@ -696,10 +746,44 @@ function renderAdminView(isAdmin) {
   `;
 }
 function bindLoginEvents() {
-  document.getElementById("loginGroupInput")?.addEventListener("change", (e) => {
-    state.groupCode = e.target.value.trim() || "hostel-circle";
-    saveLocalOnly();
-    connectCloudIfConfigured();
+  document.getElementById("googleLoginBtn")?.addEventListener("click", async () => {
+    if (!firebaseAuth) {
+      window.alert("Cloud auth is not ready yet.");
+      return;
+    }
+    try {
+      const provider = new GoogleAuthProvider();
+      const result = await signInWithPopup(firebaseAuth, provider);
+      googleUser = result.user;
+
+      const matched = matchMemberByGoogle(googleUser);
+      if (matched) {
+        if (matched.isAdmin && !isAdminUnlocked()) {
+          const ok = verifyAdminPin(`Enter 4-digit PIN for ${matched.name} (Admin):`);
+          if (!ok) return;
+        }
+        linkCurrentGoogleToMember(matched.id);
+        state.activeUserId = matched.id;
+        state.isLoggedIn = true;
+        saveLocalOnly();
+        render();
+      } else {
+        window.alert(`Signed in as ${googleUser.email}. Tap your name below to link your account.`);
+        render();
+      }
+    } catch (err) {
+      if (err?.code !== "auth/popup-closed-by-user") {
+        window.alert(err?.message || "Google sign-in failed.");
+      }
+    }
+  });
+
+  document.getElementById("googleSignOutBtn")?.addEventListener("click", async () => {
+    if (firebaseAuth && googleUser) {
+      await signOut(firebaseAuth).catch(() => {});
+    }
+    googleUser = null;
+    render();
   });
 
   document.querySelectorAll("[data-login-user]").forEach((btn) => {
@@ -711,19 +795,16 @@ function bindLoginEvents() {
         const ok = verifyAdminPin(`Enter 4-digit PIN for ${member.name} (Admin):`);
         if (!ok) return;
       }
-      const grpInp = document.getElementById("loginGroupInput");
-      if (grpInp && grpInp.value.trim()) {
-        state.groupCode = grpInp.value.trim();
+      if (googleUser) {
+        linkCurrentGoogleToMember(uid);
       }
       state.activeUserId = uid;
       state.isLoggedIn = true;
       saveLocalOnly();
-      connectCloudIfConfigured();
       render();
     });
   });
 }
-
 function bindAppEvents(isAdmin) {
   document.getElementById("logoutBtn")?.addEventListener("click", () => {
     state.isLoggedIn = false;
