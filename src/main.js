@@ -826,7 +826,7 @@ function renderSettingsTab(activeUser, isAdmin) {
 
       <div class="item-card">
         <div class="chips">
-          ${state.members.map((m) => '<span class="chip ' + (m.id === activeUser.id ? "selected" : "") + '">' + m.name + " (@" + m.userId + ") \u00B7 " + presenceText(m) + (isAdmin && m.role !== "admin" ? '<button type="button" class="btn-ghost" style="border:none; color:inherit; padding:0 2px; cursor:pointer;" data-rm-member="' + m.id + '">\u00D7</button>' : "") + "</span>").join("")}
+          ${state.members.map((m) => '<span class="chip ' + (m.id === activeUser.id ? "selected" : "") + '">' + m.name + " (@" + m.userId + ") \u00B7 " + presenceText(m) + (isAdmin && m.id !== activeUser.id ? '<button type="button" class="btn-ghost" style="border:none; color:inherit; padding:0 2px; cursor:pointer;" data-rm-member="' + m.id + '">\u00D7</button>' : "") + "</span>").join("")}
         </div>
 
         ${
@@ -841,7 +841,7 @@ function renderSettingsTab(activeUser, isAdmin) {
         }
       </div>
 
-      ${activeUser.role === "admin" && !isAdmin ? '<div class="item-card"><button type="button" class="btn btn-primary" id="unlockAdminBtn">Unlock Admin Controls (PIN)</button></div>' : ""}
+      ${!isAdmin ? '<div class="item-card"><button type="button" class="btn btn-primary" id="unlockAdminBtn">Verify PIN</button></div>' : ""}
 
       ${
         isAdmin
