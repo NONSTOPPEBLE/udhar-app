@@ -560,7 +560,8 @@ function render() {
   }
 
   const isAdmin = activeUser.role === "admin" && isAdminUnlocked();
-  const openDebts = state.debts.filter((d) => d.status !== "settled");
+  const visibleDebts = isAdmin ? state.debts : state.debts.filter((d) => d.debtorId === activeUser.id || d.payerId === activeUser.id);
+  const openDebts = visibleDebts.filter((d) => d.status !== "settled");
   const myOwe = openDebts.filter((d) => d.debtorId === activeUser.id).reduce((sum, d) => sum + d.amount, 0);
   const owedToMe = openDebts.filter((d) => d.payerId === activeUser.id).reduce((sum, d) => sum + d.amount, 0);
 
