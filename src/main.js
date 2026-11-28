@@ -36,6 +36,29 @@ const defaultState = {
   debts: [],
 };
 
+const ADMIN_PIN_KEY = "udhar_admin_pin_v1";
+const ADMIN_UNLOCK_KEY = "udhar_admin_unlocked_v1";
+
+function getAdminPin() {
+  return localStorage.getItem(ADMIN_PIN_KEY) || "1234";
+}
+
+function isAdminUnlocked() {
+  return sessionStorage.getItem(ADMIN_UNLOCK_KEY) === "1";
+}
+
+function verifyAdminPin(promptText = "Enter 4-digit Admin PIN:") {
+  if (isAdminUnlocked()) return true;
+  const entered = window.prompt(promptText);
+  if (entered === null) return false;
+  if (entered.trim() === getAdminPin()) {
+    sessionStorage.setItem(ADMIN_UNLOCK_KEY, "1");
+    return true;
+  }
+  window.alert("Incorrect Admin PIN.");
+  return false;
+}
+
 let state = loadState();
 let cloudDocRef = null;
 let syncMode = "local"; // "local" | "cloud"
@@ -232,7 +255,7 @@ function renderLogo() {
 function render() {
   const root = document.getElementById("app");
   const activeUser = state.members.find((m) => m.id === state.activeUserId) || state.members[0];
-  const isAdmin = Boolean(activeUser?.isAdmin);
+  const isAdmin = Boolean(activeUser?.isAdmin) && isAdminUnlocked();
 
   const openDebts = state.debts.filter((d) => d.status !== "settled");
   const myOwe = openDebts
@@ -569,6 +592,23 @@ function renderAdminView(isAdmin) {
 
       <div class="block-gap">
         <div class="section-head">
+          <h2>Admin PIN Lock</h2>
+          <span>${isAdminUnlocked() ? "Unlocked" : "Locked (Default 1234)"}</span>
+        </div>
+        <div class="btn-group">
+          ${
+            !isAdminUnlocked()
+              ? `<button type="button" class="act act-sky act-sm" id="unlockPinBtn">Unlock Admin</button>`
+              : `
+                <button type="button" class="act act-sm" id="changePinBtn">Change PIN</button>
+                <button type="button" class="act act-warn act-sm" id="lockPinBtn">Lock Admin</button>
+              `
+          }
+        </div>
+      </div>
+
+      <div class="block-gap">
+        <div class="section-head">
           <h2>JSON Backup</h2>
           <span>Local file</span>
         </div>
@@ -587,7 +627,16 @@ function renderAdminView(isAdmin) {
 
 function bindEvents(isAdmin) {
   document.getElementById("userSelect")?.addEventListener("change", (e) => {
-    state.activeUserId = e.target.value;
+    const nextId = e.target.value;
+    const targetMember = state.members.find((m) => m.id === nextId);
+    if (targetMember?.isAdmin && !isAdminUnlocked()) {
+      const ok = verifyAdminPin(`Enter 4-digit PIN to switch to ${targetMember.name} (Admin):`);
+      if (!ok) {
+        e.target.value = state.activeUserId;
+        return;
+      }
+    }
+    state.activeUserId = nextId;
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     render();
   });
@@ -777,6 +826,29 @@ function bindEvents(isAdmin) {
   document.getElementById("clearCloudBtn")?.addEventListener("click", () => {
     localStorage.removeItem(SYNC_CFG_KEY);
     connectCloudIfConfigured();
+    render();
+  });
+
+    document.getElementById("unlockPinBtn")?.addEventListener("click", () => {
+    if (verifyAdminPin()) render();
+  });
+
+  document.getElementById("changePinBtn")?.addEventListener("click", () => {
+    if (!isAdminUnlocked()) return;
+    const nextPin = window.prompt("Set new 4-digit Admin PIN:", getAdminPin());
+    if (!nextPin) return;
+    const clean = nextPin.trim();
+    if (!/^\d{4}$/.test(clean)) {
+      window.alert("Please enter exactly 4 digits (e.g. 2580).");
+      return;
+    }
+    localStorage.setItem(ADMIN_PIN_KEY, clean);
+    window.alert("Admin PIN updated.");
+    render();
+  });
+
+  document.getElementById("lockPinBtn")?.addEventListener("click", () => {
+    sessionStorage.removeItem(ADMIN_UNLOCK_KEY);
     render();
   });
 
