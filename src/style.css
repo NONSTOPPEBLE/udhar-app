@@ -261,6 +261,18 @@ select:focus {
   font-size: 0.88rem;
 }
 
+.bill-grand-total {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px dashed var(--line);
+  font-size: 1rem;
+  font-weight: 800;
+  color: var(--accent-sand);
+}
+
 .share-row {
   display: flex;
   justify-content: space-between;
@@ -389,12 +401,13 @@ button.act-sm {
   border-top: 1px solid var(--line);
 }
 
+/* Bottom bar stays clean navy + sky accent (no orange on bottom) */
 .bottom-bar {
   position: fixed;
   bottom: 0;
   left: 0;
   right: 0;
-  background: rgba(8, 19, 40, 0.94);
+  background: rgba(8, 19, 40, 0.96);
   backdrop-filter: blur(10px);
   border-top: 1px solid var(--line-strong);
   display: flex;
@@ -417,7 +430,7 @@ button.act-sm {
 }
 
 .tab-btn.active {
-  background: rgba(91, 192, 222, 0.16);
+  background: rgba(91, 192, 222, 0.18);
   color: var(--accent-sky);
 }
 

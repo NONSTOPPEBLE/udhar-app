@@ -1,6 +1,6 @@
 import "./style.css";
 
-const STORAGE_KEY = "udhar_ledger_v3";
+const STORAGE_KEY = "udhar_ledger_v4";
 
 const defaultState = {
   activeTab: "split",
@@ -309,6 +309,10 @@ function renderSplitView(previewTotals) {
       <button type="button" class="act" id="addItemBtn" style="width:100%; margin-top:6px;">+ Add Item</button>
 
       <div class="split-total-line">
+        <div class="bill-grand-total">
+          <span>Bill Total</span>
+          <span>₹${round2(grandTotal)}</span>
+        </div>
         ${state.members
           .map((m) => {
             const amt = previewTotals[m.id] || 0;
