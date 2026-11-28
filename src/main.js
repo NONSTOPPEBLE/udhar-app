@@ -48,6 +48,7 @@ let syncMode = "local";
 let unsubscribeCloud = null;
 let firebaseAuth = null;
 let googleUser = null;
+let authMode = "signin"; // "signin" | "signup"
 
 function matchMemberByGoogle(user) {
   if (!user) return null;
@@ -308,9 +309,9 @@ function renderLogo() {
 }
 
 function renderLoginScreen() {
-  const googleBadge = googleUser
-    ? `Signed in as ${googleUser.email}`
-    : "Sign in with Google or tap your name";
+  const defaultSignupName = googleUser?.displayName
+    ? googleUser.displayName.trim().split(/\s+/)[0]
+    : "";
 
   return `
     <div class="login-wrap">
@@ -318,38 +319,70 @@ function renderLoginScreen() {
         ${renderLogo()}
         <div>
           <div class="login-title">UDHAR</div>
-          <div class="login-sub">${googleBadge}</div>
+          <div class="login-sub">
+            ${googleUser ? `Google: ${googleUser.email}` : "Split bills easily with your group"}
+          </div>
         </div>
       </div>
 
-      <div style="margin-bottom: 18px;">
-        <button type="button" class="act act-primary" id="googleLoginBtn">
-          Continue with Google
+      <div class="auth-switch">
+        <button type="button" class="auth-tab ${authMode === "signin" ? "active" : ""}" data-auth-mode="signin">
+          Sign In
         </button>
-        ${
-          googleUser
-            ? `<button type="button" class="ghost-link" id="googleSignOutBtn" style="margin-top:6px;">Sign out of Google</button>`
-            : ""
-        }
+        <button type="button" class="auth-tab ${authMode === "signup" ? "active" : ""}" data-auth-mode="signup">
+          Sign Up
+        </button>
       </div>
 
-      <div class="section-head">
-        <h2>${googleUser ? "Link / Pick Your Name" : "Or Tap Your Name"}</h2>
-        <span>${state.members.length} people</span>
-      </div>
+      ${
+        authMode === "signin"
+          ? `
+            <div style="margin-bottom: 18px;">
+              <button type="button" class="act act-primary" id="googleLoginBtn">
+                Continue with Google
+              </button>
+              ${
+                googleUser
+                  ? `<button type="button" class="ghost-link" id="googleSignOutBtn" style="margin-top:6px;">Use a different Google account</button>`
+                  : ""
+              }
+            </div>
 
-      <div class="login-grid">
-        ${state.members
-          .map(
-            (m) => `
-            <button type="button" class="login-person ${m.isAdmin ? "admin" : ""}" data-login-user="${m.id}">
-              <span class="pname">${m.name}</span>
-              <span class="prole">${m.isAdmin ? "Admin PIN" : "Member"}</span>
-            </button>
+            <div class="section-head">
+              <h2>${googleUser ? "Link or Tap Your Name" : "Group Members"}</h2>
+              <span>${state.members.length} people</span>
+            </div>
+
+            <div class="login-grid">
+              ${state.members
+                .map(
+                  (m) => `
+                  <button type="button" class="login-person ${m.isAdmin ? "admin" : ""}" data-login-user="${m.id}">
+                    <span class="pname">${m.name}</span>
+                    <span class="prole">${m.isAdmin ? "Admin PIN" : m.googleEmail ? "Google" : "Member"}</span>
+                  </button>
+                `
+                )
+                .join("")}
+            </div>
           `
-          )
-          .join("")}
-      </div>
+          : `
+            <div class="field-row">
+              <label class="fld field-span-2">
+                Your Name (shown on bills)
+                <input id="signupNameInput" type="text" placeholder="e.g. Rohan" value="${defaultSignupName}" />
+              </label>
+            </div>
+
+            <button type="button" class="act act-primary" id="googleSignupBtn">
+              ${googleUser ? "Finish Sign Up & Join Group" : "Sign Up with Google"}
+            </button>
+
+            <p style="font-size:0.82rem; color:var(--text-muted); margin-top:10px;">
+              Creates your member profile using your Google account and joins the group right away.
+            </p>
+          `
+      }
     </div>
   `;
 }
@@ -746,9 +779,16 @@ function renderAdminView(isAdmin) {
   `;
 }
 function bindLoginEvents() {
+  document.querySelectorAll("[data-auth-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      authMode = btn.dataset.authMode;
+      render();
+    });
+  });
+
   document.getElementById("googleLoginBtn")?.addEventListener("click", async () => {
     if (!firebaseAuth) {
-      window.alert("Cloud auth is not ready yet.");
+      window.alert("Google login is initializing. Try again in a moment.");
       return;
     }
     try {
@@ -768,12 +808,56 @@ function bindLoginEvents() {
         saveLocalOnly();
         render();
       } else {
-        window.alert(`Signed in as ${googleUser.email}. Tap your name below to link your account.`);
+        authMode = "signup";
         render();
       }
     } catch (err) {
       if (err?.code !== "auth/popup-closed-by-user") {
         window.alert(err?.message || "Google sign-in failed.");
+      }
+    }
+  });
+
+  document.getElementById("googleSignupBtn")?.addEventListener("click", async () => {
+    if (!firebaseAuth) {
+      window.alert("Google sign-up is initializing. Try again in a moment.");
+      return;
+    }
+    try {
+      if (!googleUser) {
+        const provider = new GoogleAuthProvider();
+        const result = await signInWithPopup(firebaseAuth, provider);
+        googleUser = result.user;
+      }
+
+      const existing = matchMemberByGoogle(googleUser);
+      if (existing) {
+        linkCurrentGoogleToMember(existing.id);
+        state.activeUserId = existing.id;
+        state.isLoggedIn = true;
+        saveLocalOnly();
+        render();
+        return;
+      }
+
+      const typedName = document.getElementById("signupNameInput")?.value.trim();
+      const fallbackName = (googleUser.displayName || googleUser.email || "Friend").split(/[\s@]+/)[0];
+      const finalName = typedName || fallbackName;
+
+      const newId = "u_" + Date.now().toString(36);
+      state.members.push({
+        id: newId,
+        name: finalName,
+        isAdmin: false,
+        googleEmail: (googleUser.email || "").toLowerCase().trim(),
+      });
+      state.activeUserId = newId;
+      state.isLoggedIn = true;
+      saveState();
+      render();
+    } catch (err) {
+      if (err?.code !== "auth/popup-closed-by-user") {
+        window.alert(err?.message || "Google sign-up failed.");
       }
     }
   });
