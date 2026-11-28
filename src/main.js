@@ -580,11 +580,14 @@ function renderDebtsView(currentUserId, isAdmin) {
 
 function renderAdminView(isAdmin) {
   const savedCfg = getSavedFirebaseConfig();
+  const activeUser = state.members.find((m) => m.id === state.activeUserId);
+  const canUnlockAdmin = Boolean(activeUser?.isAdmin) && !isAdmin;
+
   return `
     <div>
       <div class="section-head">
         <h2>Group People</h2>
-        <span>${isAdmin ? "Admin unlocked" : "Read-only"}</span>
+        <span>${state.members.length} members</span>
       </div>
 
       ${
@@ -595,7 +598,7 @@ function renderAdminView(isAdmin) {
               <button type="button" class="act act-primary" id="addMemberBtn" style="width:auto; white-space:nowrap;">Add</button>
             </div>
           `
-          : `<p style="font-size:0.84rem; color:var(--text-muted); margin-bottom:10px;">Unlock Admin with your 4-digit PIN to add or remove people.</p>`
+          : ""
       }
 
       <div class="chips">
@@ -615,26 +618,30 @@ function renderAdminView(isAdmin) {
           .join("")}
       </div>
 
-      <div class="block-gap">
-        <div class="section-head">
-          <h2>Admin PIN Lock</h2>
-          <span>${isAdminUnlocked() ? "Unlocked" : "Locked (Default 1234)"}</span>
-        </div>
-        <div class="btn-group">
-          ${
-            !isAdminUnlocked()
-              ? `<button type="button" class="act act-sky act-sm" id="unlockPinBtn">Unlock Admin</button>`
-              : `
-                <button type="button" class="act act-sm" id="changePinBtn">Change PIN</button>
-                <button type="button" class="act act-warn act-sm" id="lockPinBtn">Lock Admin</button>
-              `
-          }
-        </div>
-      </div>
+      ${
+        canUnlockAdmin
+          ? `
+            <div class="block-gap">
+              <button type="button" class="act act-sky act-sm" id="unlockPinBtn">Unlock Admin Controls</button>
+            </div>
+          `
+          : ""
+      }
 
       ${
         isAdmin
           ? `
+            <div class="block-gap">
+              <div class="section-head">
+                <h2>Admin PIN</h2>
+                <span>Unlocked</span>
+              </div>
+              <div class="btn-group">
+                <button type="button" class="act act-sm" id="changePinBtn">Change PIN</button>
+                <button type="button" class="act act-warn act-sm" id="lockPinBtn">Lock Admin</button>
+              </div>
+            </div>
+
             <div class="block-gap">
               <div class="section-head">
                 <h2>Live Room Sync</h2>
@@ -642,7 +649,7 @@ function renderAdminView(isAdmin) {
               </div>
               <div class="field-row">
                 <label class="fld field-span-2">
-                  Room code (Admin only)
+                  Room code
                   <input id="groupCodeInput" type="text" value="${state.groupCode || "hostel-circle"}" />
                 </label>
                 <label class="fld">
@@ -667,28 +674,27 @@ function renderAdminView(isAdmin) {
                 <button type="button" class="act act-sm" id="clearCloudBtn">Use Offline Only</button>
               </div>
             </div>
+
+            <div class="block-gap">
+              <div class="section-head">
+                <h2>Backup & Reset</h2>
+                <span>Admin only</span>
+              </div>
+              <div class="btn-group">
+                <button type="button" class="act act-sm" id="exportJsonBtn">Download Backup</button>
+                <label class="act act-sm" style="cursor:pointer;">
+                  Restore Backup
+                  <input type="file" accept="application/json" id="importJsonInput" hidden />
+                </label>
+                <button type="button" class="act act-warn act-sm" id="resetDemoBtn">Reset Demo</button>
+              </div>
+            </div>
           `
           : ""
       }
-
-      <div class="block-gap">
-        <div class="section-head">
-          <h2>Backup File</h2>
-          <span>JSON</span>
-        </div>
-        <div class="btn-group">
-          <button type="button" class="act act-sm" id="exportJsonBtn">Download Backup</button>
-          <label class="act act-sm" style="cursor:pointer;">
-            Restore Backup
-            <input type="file" accept="application/json" id="importJsonInput" hidden />
-          </label>
-          <button type="button" class="act act-warn act-sm" id="resetDemoBtn">Reset Demo</button>
-        </div>
-      </div>
     </div>
   `;
 }
-
 function bindLoginEvents() {
   document.getElementById("loginGroupInput")?.addEventListener("change", (e) => {
     state.groupCode = e.target.value.trim() || "hostel-circle";
