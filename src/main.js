@@ -3,7 +3,7 @@ import { initializeApp } from "firebase/app";
 import { getFirestore, doc, onSnapshot, setDoc } from "firebase/firestore";
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "firebase/auth";
 
-const STORAGE_KEY = "udhar_ledger_v5";
+const STORAGE_KEY = "udhar_ledger_v6";
 const SYNC_CFG_KEY = "udhar_firebase_cfg_v1";
 const ADMIN_PIN_KEY = "udhar_admin_pin_v1";
 const ADMIN_UNLOCK_KEY = "udhar_admin_unlocked_v1";
@@ -17,18 +17,20 @@ const EMBEDDED_FIREBASE_CONFIG = {
 
 const defaultState = {
   isLoggedIn: false,
+  needsInviteCode: false,
   activeTab: "split",
   activeUserId: "u_vatsal",
   groupCode: "hostel-circle",
+  inviteCodes: [],
   members: [
-    { id: "u_vatsal", name: "Vatsal", isAdmin: true },
-    { id: "u_manav", name: "Manav", isAdmin: false },
-    { id: "u_darshan", name: "Darshan", isAdmin: false },
-    { id: "u_henil", name: "Henil", isAdmin: false },
-    { id: "u_chintan", name: "Chintan", isAdmin: false },
-    { id: "u_hem", name: "Hem", isAdmin: false },
-    { id: "u_yash", name: "Yash", isAdmin: false },
-    { id: "u_ansh", name: "Ansh", isAdmin: false },
+    { id: "u_vatsal", name: "Vatsal", isAdmin: true, approved: true },
+    { id: "u_manav", name: "Manav", isAdmin: false, approved: false },
+    { id: "u_darshan", name: "Darshan", isAdmin: false, approved: false },
+    { id: "u_henil", name: "Henil", isAdmin: false, approved: false },
+    { id: "u_chintan", name: "Chintan", isAdmin: false, approved: false },
+    { id: "u_hem", name: "Hem", isAdmin: false, approved: false },
+    { id: "u_yash", name: "Yash", isAdmin: false, approved: false },
+    { id: "u_ansh", name: "Ansh", isAdmin: false, approved: false },
   ],
   draftBill: {
     title: "Evening Snacks",
@@ -50,26 +52,6 @@ let firebaseAuth = null;
 let googleUser = null;
 let authMode = "signin"; // "signin" | "signup"
 
-function matchMemberByGoogle(user) {
-  if (!user) return null;
-  const email = (user.email || "").toLowerCase().trim();
-  const displayFirst = (user.displayName || "").toLowerCase().trim().split(/\s+/)[0];
-
-  const byEmail = state.members.find((m) => (m.googleEmail || "").toLowerCase().trim() === email);
-  if (byEmail) return byEmail;
-
-  const byName = state.members.find((m) => m.name.toLowerCase().trim() === displayFirst);
-  return byName || null;
-}
-
-function linkCurrentGoogleToMember(memberId) {
-  if (!googleUser || !googleUser.email) return;
-  state.members = state.members.map((m) =>
-    m.id === memberId ? { ...m, googleEmail: googleUser.email.toLowerCase().trim() } : m
-  );
-  saveState();
-}
-
 function loadState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -78,6 +60,7 @@ function loadState() {
     return {
       ...structuredClone(defaultState),
       ...parsed,
+      inviteCodes: Array.isArray(parsed.inviteCodes) ? parsed.inviteCodes : [],
       members: Array.isArray(parsed.members) && parsed.members.length ? parsed.members : structuredClone(defaultState.members),
       draftBill: parsed.draftBill ? { ...structuredClone(defaultState.draftBill), ...parsed.draftBill } : structuredClone(defaultState.draftBill),
       debts: Array.isArray(parsed.debts) ? parsed.debts : [],
@@ -107,6 +90,15 @@ function verifyAdminPin(promptText = "Enter 4-digit Admin PIN:") {
   return false;
 }
 
+function generateRandomInviteCode() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let part = "";
+  for (let i = 0; i < 6; i++) {
+    part += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return part;
+}
+
 function getSavedFirebaseConfig() {
   if (EMBEDDED_FIREBASE_CONFIG && EMBEDDED_FIREBASE_CONFIG.apiKey) {
     return EMBEDDED_FIREBASE_CONFIG;
@@ -126,9 +118,17 @@ function saveLocalOnly() {
 function saveState() {
   saveLocalOnly();
   if (cloudDocRef && syncMode === "cloud") {
-    const { isLoggedIn, activeTab, activeUserId, ...sharedData } = state;
+    const { isLoggedIn, needsInviteCode, activeTab, activeUserId, ...sharedData } = state;
     setDoc(cloudDocRef, { ...sharedData, updatedAt: Date.now() }, { merge: true }).catch(() => {});
   }
+}
+
+function findApprovedMemberByGoogle(user) {
+  if (!user || !user.email) return null;
+  const email = user.email.toLowerCase().trim();
+  return state.members.find(
+    (m) => m.approved && (m.googleEmail || "").toLowerCase().trim() === email
+  ) || null;
 }
 
 function connectCloudIfConfigured() {
@@ -146,22 +146,23 @@ function connectCloudIfConfigured() {
   try {
     const app = initializeApp(cfg, "udhar-shared");
     firebaseAuth = getAuth(app);
+    const db = getFirestore(app);
+    const code = (state.groupCode || "hostel-circle").trim().toLowerCase().replace(/[^a-z0-9-_]/g, "-") || "hostel-circle";
+    cloudDocRef = doc(db, "udhar_groups", code);
+    syncMode = "cloud";
+
     onAuthStateChanged(firebaseAuth, (u) => {
       googleUser = u || null;
-      if (googleUser && !state.isLoggedIn) {
-        const matched = matchMemberByGoogle(googleUser);
-        if (matched && !matched.isAdmin) {
-          state.activeUserId = matched.id;
+      if (googleUser && !state.isLoggedIn && !state.needsInviteCode) {
+        const approved = findApprovedMemberByGoogle(googleUser);
+        if (approved && !approved.isAdmin) {
+          state.activeUserId = approved.id;
           state.isLoggedIn = true;
           saveLocalOnly();
         }
       }
       render();
     });
-    const db = getFirestore(app);
-    const code = (state.groupCode || "hostel-circle").trim().toLowerCase().replace(/[^a-z0-9-_]/g, "-") || "hostel-circle";
-    cloudDocRef = doc(db, "udhar_groups", code);
-    syncMode = "cloud";
 
     unsubscribeCloud = onSnapshot(cloudDocRef, (snap) => {
       if (snap.exists()) {
@@ -174,6 +175,7 @@ function connectCloudIfConfigured() {
         state = {
           ...state,
           activeUserId: validUser,
+          inviteCodes: Array.isArray(remote.inviteCodes) ? remote.inviteCodes : state.inviteCodes,
           members: nextMembers,
           debts: Array.isArray(remote.debts) ? remote.debts : state.debts,
           draftBill: remote.draftBill ? { ...state.draftBill, ...remote.draftBill } : state.draftBill,
@@ -181,7 +183,7 @@ function connectCloudIfConfigured() {
         saveLocalOnly();
         render();
       } else {
-        const { isLoggedIn, activeTab, activeUserId, ...sharedData } = state;
+        const { isLoggedIn, needsInviteCode, activeTab, activeUserId, ...sharedData } = state;
         setDoc(cloudDocRef, { ...sharedData, updatedAt: Date.now() }).catch(() => {});
       }
     });
@@ -308,8 +310,8 @@ function renderLogo() {
   `;
 }
 
-function renderLoginScreen() {
-  const defaultSignupName = googleUser?.displayName
+function renderInviteGateScreen() {
+  const defaultName = googleUser?.displayName
     ? googleUser.displayName.trim().split(/\s+/)[0]
     : "";
 
@@ -318,10 +320,47 @@ function renderLoginScreen() {
       <div class="login-hero">
         ${renderLogo()}
         <div>
-          <div class="login-title">UDHAR</div>
+          <div class="login-title">Enter Group Code</div>
           <div class="login-sub">
-            ${googleUser ? `Google: ${googleUser.email}` : "Split bills easily with your group"}
+            ${googleUser ? `Signed in as ${googleUser.email}` : "Ask Admin for your 6-letter invite code"}
           </div>
+        </div>
+      </div>
+
+      <div class="field-row">
+        <label class="fld field-span-2">
+          Your Name (shown on bills)
+          <input id="gateNameInput" type="text" placeholder="Enter your name" value="${defaultName}" />
+        </label>
+        <label class="fld field-span-2">
+          Admin Invite Code
+          <input id="gateCodeInput" type="text" maxlength="10" placeholder="e.g. A7K9P2" style="text-transform:uppercase; letter-spacing:0.14em; font-weight:700;" />
+        </label>
+      </div>
+
+      <button type="button" class="act act-primary" id="verifyInviteBtn">
+        Verify Code & Enter
+      </button>
+
+      <div style="margin-top:14px;">
+        <button type="button" class="ghost-link" id="backToAuthBtn">\u2190 Back to Sign In / Sign Up</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderLoginScreen() {
+  if (state.needsInviteCode) {
+    return renderInviteGateScreen();
+  }
+
+  return `
+    <div class="login-wrap">
+      <div class="login-hero">
+        ${renderLogo()}
+        <div>
+          <div class="login-title">UDHAR</div>
+          <div class="login-sub">Private hostel group expense ledger</div>
         </div>
       </div>
 
@@ -337,55 +376,31 @@ function renderLoginScreen() {
       ${
         authMode === "signin"
           ? `
-            <div style="margin-bottom: 18px;">
-              <button type="button" class="act act-primary" id="googleLoginBtn">
-                Continue with Google
-              </button>
-              ${
-                googleUser
-                  ? `<button type="button" class="ghost-link" id="googleSignOutBtn" style="margin-top:6px;">Use a different Google account</button>`
-                  : ""
-              }
-            </div>
-
-            <div class="section-head">
-              <h2>${googleUser ? "Link or Tap Your Name" : "Group Members"}</h2>
-              <span>${state.members.length} people</span>
-            </div>
-
-            <div class="login-grid">
-              ${state.members
-                .map(
-                  (m) => `
-                  <button type="button" class="login-person ${m.isAdmin ? "admin" : ""}" data-login-user="${m.id}">
-                    <span class="pname">${m.name}</span>
-                    <span class="prole">${m.isAdmin ? "Admin PIN" : m.googleEmail ? "Google" : "Member"}</span>
-                  </button>
-                `
-                )
-                .join("")}
-            </div>
+            <button type="button" class="act act-primary" id="googleAuthBtn">
+              Sign In with Google
+            </button>
+            <p style="font-size:0.84rem; color:var(--text-muted); margin-top:12px;">
+              Sign in with your Google account. First-time members will enter an invite code from the Admin.
+            </p>
           `
           : `
-            <div class="field-row">
-              <label class="fld field-span-2">
-                Your Name (shown on bills)
-                <input id="signupNameInput" type="text" placeholder="e.g. Rohan" value="${defaultSignupName}" />
-              </label>
-            </div>
-
-            <button type="button" class="act act-primary" id="googleSignupBtn">
-              ${googleUser ? "Finish Sign Up & Join Group" : "Sign Up with Google"}
+            <button type="button" class="act act-primary" id="googleAuthBtn">
+              Sign Up with Google
             </button>
-
-            <p style="font-size:0.82rem; color:var(--text-muted); margin-top:10px;">
-              Creates your member profile using your Google account and joins the group right away.
+            <p style="font-size:0.84rem; color:var(--text-muted); margin-top:12px;">
+              Create your account with Google, then enter the invite code provided by your Admin to join the group.
             </p>
           `
       }
+
+      <div class="block-gap" style="display:flex; justify-content:space-between; align-items:center;">
+        <span style="font-size:0.82rem; color:var(--text-muted);">Group Admin?</span>
+        <button type="button" class="act act-sky act-sm" id="adminDirectLoginBtn">Admin PIN Login</button>
+      </div>
     </div>
   `;
 }
+
 function render() {
   const root = document.getElementById("app");
   if (!state.isLoggedIn) {
@@ -424,7 +439,7 @@ function render() {
         </div>
         <div class="header-right">
           <span class="who-pill">${activeUser.name}</span>
-          <button type="button" class="act act-sm" id="logoutBtn">Switch</button>
+          <button type="button" class="act act-sm" id="logoutBtn">Log Out</button>
         </div>
       </header>
 
@@ -689,7 +704,7 @@ function renderAdminView(isAdmin) {
           .map(
             (m) => `
             <span class="chip ${m.isAdmin ? "on" : ""}">
-              ${m.name}${m.isAdmin ? " \u00B7 Admin" : ""}
+              ${m.name}${m.isAdmin ? " \u00B7 Admin" : m.approved ? " \u00B7 Joined" : ""}
               ${
                 isAdmin && !m.isAdmin
                   ? `<button type="button" class="ghost-link" style="color:inherit; padding:0 2px;" data-remove-member="${m.id}">\u2715</button>`
@@ -714,6 +729,40 @@ function renderAdminView(isAdmin) {
       ${
         isAdmin
           ? `
+            <div class="block-gap">
+              <div class="section-head">
+                <h2>Invite Codes for Friends</h2>
+                <span>${state.inviteCodes.length} active</span>
+              </div>
+              <p style="font-size:0.82rem; color:var(--text-muted); margin-bottom:10px;">
+                Generate a random code and send it to a friend so they can enter after Google Sign-In.
+              </p>
+              <div class="btn-group" style="margin-bottom:12px;">
+                <button type="button" class="act act-primary" id="generateInviteBtn" style="width:auto;">
+                  + Generate Random Code
+                </button>
+              </div>
+              ${
+                state.inviteCodes.length
+                  ? `
+                    <div class="chips">
+                      ${state.inviteCodes
+                        .map(
+                          (item) => `
+                          <span class="chip on" style="font-family:monospace; letter-spacing:0.08em;">
+                            ${item.code}
+                            <button type="button" class="ghost-link" style="color:inherit; padding:0 4px;" data-copy-code="${item.code}">Copy</button>
+                            <button type="button" class="ghost-link" style="color:inherit; padding:0 2px;" data-revoke-code="${item.code}">\u2715</button>
+                          </span>
+                        `
+                        )
+                        .join("")}
+                    </div>
+                  `
+                  : `<div style="font-size:0.82rem; color:var(--text-muted);">No active codes yet. Tap Generate Random Code.</div>`
+              }
+            </div>
+
             <div class="block-gap">
               <div class="section-head">
                 <h2>Admin PIN</h2>
@@ -778,6 +827,7 @@ function renderAdminView(isAdmin) {
     </div>
   `;
 }
+
 function bindLoginEvents() {
   document.querySelectorAll("[data-auth-mode]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -786,9 +836,9 @@ function bindLoginEvents() {
     });
   });
 
-  document.getElementById("googleLoginBtn")?.addEventListener("click", async () => {
+  document.getElementById("googleAuthBtn")?.addEventListener("click", async () => {
     if (!firebaseAuth) {
-      window.alert("Google login is initializing. Try again in a moment.");
+      window.alert("Google authentication is starting up. Please try again in a second.");
       return;
     }
     try {
@@ -796,19 +846,20 @@ function bindLoginEvents() {
       const result = await signInWithPopup(firebaseAuth, provider);
       googleUser = result.user;
 
-      const matched = matchMemberByGoogle(googleUser);
-      if (matched) {
-        if (matched.isAdmin && !isAdminUnlocked()) {
-          const ok = verifyAdminPin(`Enter 4-digit PIN for ${matched.name} (Admin):`);
+      const approved = findApprovedMemberByGoogle(googleUser);
+      if (approved) {
+        if (approved.isAdmin && !isAdminUnlocked()) {
+          const ok = verifyAdminPin(`Enter 4-digit PIN for ${approved.name} (Admin):`);
           if (!ok) return;
         }
-        linkCurrentGoogleToMember(matched.id);
-        state.activeUserId = matched.id;
+        state.activeUserId = approved.id;
         state.isLoggedIn = true;
+        state.needsInviteCode = false;
         saveLocalOnly();
         render();
       } else {
-        authMode = "signup";
+        state.needsInviteCode = true;
+        saveLocalOnly();
         render();
       }
     } catch (err) {
@@ -818,80 +869,88 @@ function bindLoginEvents() {
     }
   });
 
-  document.getElementById("googleSignupBtn")?.addEventListener("click", async () => {
-    if (!firebaseAuth) {
-      window.alert("Google sign-up is initializing. Try again in a moment.");
-      return;
-    }
-    try {
-      if (!googleUser) {
-        const provider = new GoogleAuthProvider();
-        const result = await signInWithPopup(firebaseAuth, provider);
-        googleUser = result.user;
-      }
-
-      const existing = matchMemberByGoogle(googleUser);
-      if (existing) {
-        linkCurrentGoogleToMember(existing.id);
-        state.activeUserId = existing.id;
-        state.isLoggedIn = true;
-        saveLocalOnly();
-        render();
-        return;
-      }
-
-      const typedName = document.getElementById("signupNameInput")?.value.trim();
-      const fallbackName = (googleUser.displayName || googleUser.email || "Friend").split(/[\s@]+/)[0];
-      const finalName = typedName || fallbackName;
-
-      const newId = "u_" + Date.now().toString(36);
-      state.members.push({
-        id: newId,
-        name: finalName,
-        isAdmin: false,
-        googleEmail: (googleUser.email || "").toLowerCase().trim(),
-      });
-      state.activeUserId = newId;
-      state.isLoggedIn = true;
-      saveState();
-      render();
-    } catch (err) {
-      if (err?.code !== "auth/popup-closed-by-user") {
-        window.alert(err?.message || "Google sign-up failed.");
-      }
-    }
+  document.getElementById("adminDirectLoginBtn")?.addEventListener("click", () => {
+    const adminMember = state.members.find((m) => m.isAdmin) || state.members[0];
+    if (!adminMember) return;
+    if (!verifyAdminPin(`Enter 4-digit Admin PIN for ${adminMember.name}:`)) return;
+    state.activeUserId = adminMember.id;
+    state.isLoggedIn = true;
+    state.needsInviteCode = false;
+    saveLocalOnly();
+    render();
   });
 
-  document.getElementById("googleSignOutBtn")?.addEventListener("click", async () => {
+  document.getElementById("verifyInviteBtn")?.addEventListener("click", () => {
+    const rawCode = (document.getElementById("gateCodeInput")?.value || "").trim().toUpperCase();
+    const typedName = (document.getElementById("gateNameInput")?.value || "").trim();
+
+    if (!rawCode) {
+      window.alert("Please enter the invite code from your Admin.");
+      return;
+    }
+
+    const matchIndex = state.inviteCodes.findIndex((c) => c.code === rawCode);
+    if (matchIndex === -1) {
+      window.alert("Invalid or expired invite code. Ask your Admin for a new code.");
+      return;
+    }
+
+    const fallbackName = googleUser?.displayName
+      ? googleUser.displayName.trim().split(/\s+/)[0]
+      : "Friend";
+    const finalName = typedName || fallbackName;
+    const email = (googleUser?.email || "").toLowerCase().trim();
+
+    // Consume the one-time invite code
+    state.inviteCodes.splice(matchIndex, 1);
+
+    // Match an existing unapproved member by name or create a new member
+    const existingByName = state.members.find(
+      (m) => !m.isAdmin && m.name.toLowerCase().trim() === finalName.toLowerCase()
+    );
+
+    let memberId;
+    if (existingByName) {
+      existingByName.approved = true;
+      if (email) existingByName.googleEmail = email;
+      memberId = existingByName.id;
+    } else {
+      memberId = "u_" + Date.now().toString(36);
+      state.members.push({
+        id: memberId,
+        name: finalName,
+        isAdmin: false,
+        approved: true,
+        googleEmail: email,
+      });
+    }
+
+    state.activeUserId = memberId;
+    state.needsInviteCode = false;
+    state.isLoggedIn = true;
+    saveState();
+    render();
+  });
+
+  document.getElementById("backToAuthBtn")?.addEventListener("click", async () => {
     if (firebaseAuth && googleUser) {
       await signOut(firebaseAuth).catch(() => {});
     }
     googleUser = null;
+    state.needsInviteCode = false;
+    saveLocalOnly();
     render();
   });
-
-  document.querySelectorAll("[data-login-user]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const uid = btn.dataset.loginUser;
-      const member = state.members.find((m) => m.id === uid);
-      if (!member) return;
-      if (member.isAdmin && !isAdminUnlocked()) {
-        const ok = verifyAdminPin(`Enter 4-digit PIN for ${member.name} (Admin):`);
-        if (!ok) return;
-      }
-      if (googleUser) {
-        linkCurrentGoogleToMember(uid);
-      }
-      state.activeUserId = uid;
-      state.isLoggedIn = true;
-      saveLocalOnly();
-      render();
-    });
-  });
 }
+
 function bindAppEvents(isAdmin) {
-  document.getElementById("logoutBtn")?.addEventListener("click", () => {
+  document.getElementById("logoutBtn")?.addEventListener("click", async () => {
+    if (firebaseAuth && googleUser) {
+      await signOut(firebaseAuth).catch(() => {});
+    }
+    googleUser = null;
     state.isLoggedIn = false;
+    state.needsInviteCode = false;
     saveLocalOnly();
     render();
   });
@@ -1043,6 +1102,7 @@ function bindAppEvents(isAdmin) {
       id: "u_" + Date.now().toString(36),
       name,
       isAdmin: false,
+      approved: false,
     });
     saveState();
     render();
@@ -1057,6 +1117,32 @@ function bindAppEvents(isAdmin) {
         it.participants = it.participants.filter((id) => id !== mid);
       });
       if (state.activeUserId === mid) state.activeUserId = state.members[0]?.id || "u_vatsal";
+      saveState();
+      render();
+    });
+  });
+
+  document.getElementById("generateInviteBtn")?.addEventListener("click", () => {
+    if (!isAdmin) return;
+    const code = generateRandomInviteCode();
+    state.inviteCodes.unshift({ code, createdAt: Date.now() });
+    saveState();
+    render();
+  });
+
+  document.querySelectorAll("[data-copy-code]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const code = btn.dataset.copyCode;
+      navigator.clipboard?.writeText(code);
+      window.alert(`Copied invite code: ${code}`);
+    });
+  });
+
+  document.querySelectorAll("[data-revoke-code]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (!isAdmin) return;
+      const code = btn.dataset.revokeCode;
+      state.inviteCodes = state.inviteCodes.filter((c) => c.code !== code);
       saveState();
       render();
     });
