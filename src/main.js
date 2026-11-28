@@ -423,9 +423,9 @@ function renderAvatar(member, large = false) {
 function renderLogo() {
   return `
     <svg class="logo-mark" viewBox="0 0 40 40" fill="none" aria-hidden="true">
-      <rect x="2" y="2" width="36" height="36" rx="11" fill="#141E36" stroke="#F97316" stroke-width="1.8"/>
-      <path d="M12 12v9a8 8 0 0 0 16 0v-9" stroke="#FFF7ED" stroke-width="2.6" stroke-linecap="round"/>
-      <circle cx="20" cy="28" r="2.6" fill="#F97316"/>
+      <rect x="2" y="2" width="36" height="36" rx="11" fill="#0F3D3E" stroke="#C6601F" stroke-width="1.8"/>
+      <path d="M12 12v9a8 8 0 0 0 16 0v-9" stroke="#EADCC8" stroke-width="2.6" stroke-linecap="round"/>
+      <circle cx="20" cy="28" r="2.6" fill="#C6601F"/>
     </svg>
   `;
 }
