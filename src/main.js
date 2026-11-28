@@ -608,9 +608,6 @@ function render() {
     </aside>
 
     <main class="flow-wrap">
-      <div class="summary-strip">
-        <div class="stat-item">
-          <div class="stat-label">You Owe</div>
           <div class="stat-value owe">\u20B9${round2(myOwe)}</div>
         </div>
         <div class="stat-item" style="text-align:right;">
@@ -649,80 +646,77 @@ function renderSplitTab() {
   return `
     <div>
       <div class="section-bar">
-        <h2>New Bill Split</h2>
-        <span>Private draft until saved</span>
+        <h2>Split Bill</h2>
+        <span>\u20B9${round2(grandTotal)} total</span>
       </div>
 
-      <div class="line-block">
+      <div class="grid-2" style="margin-bottom:8px;">
         <div class="field-group">
-          <label for="billTitle">Bill Description</label>
-          <input id="billTitle" type="text" value="${localDraft.title || ""}" placeholder="Dinner, groceries, cab" />
+          <label for="billTitle">Title</label>
+          <input id="billTitle" type="text" value="${localDraft.title || ""}" placeholder="Canteen, dinner, cab" />
         </div>
-        <div class="grid-2">
-          <div class="field-group">
-            <label for="billPayer">Paid By</label>
-            <select id="billPayer">
-              ${state.members.map((m) => '<option value="' + m.id + '" ' + (m.id === localDraft.payerId ? "selected" : "") + '>' + m.name + ' (@' + m.userId + ')</option>').join("")}
-            </select>
-          </div>
-          <div class="field-group">
-            <label for="billDue">Due Date</label>
-            <input id="billDue" type="date" value="${localDraft.dueDate || ""}" />
-          </div>
+        <div class="field-group">
+          <label for="billPayer">Paid by</label>
+          <select id="billPayer">
+            ${state.members.map((m) => '<option value="' + m.id + '" ' + (m.id === localDraft.payerId ? "selected" : "") + '>' + m.name + '</option>').join("")}
+          </select>
         </div>
+      </div>
+
+      <div class="field-group" style="max-width:220px;">
+        <label for="billDue">Settle by</label>
+        <input id="billDue" type="date" value="${localDraft.dueDate || ""}" />
       </div>
 
       ${localDraft.items
         .map((item, idx) => {
           const lineTotal = round2((Number(item.qty) || 1) * (Number(item.price) || 0));
           const perHead = item.participants.length ? round2(lineTotal / item.participants.length) : 0;
+          const allPicked = item.participants.length === state.members.length;
+
           return `
             <div class="line-block">
-              <div class="field-group">
-                <label>Item #${idx + 1}</label>
-                <input type="text" data-item-name="${idx}" value="${item.name || ""}" placeholder="Item name" />
-              </div>
-              <div class="grid-2">
-                <div class="field-group">
+              <div class="grid-2" style="grid-template-columns: 1.4fr 0.6fr 0.9fr; gap:8px; align-items:end;">
+                <div class="field-group" style="margin-bottom:6px;">
+                  <label>Item</label>
+                  <input type="text" data-item-name="${idx}" value="${item.name || ""}" placeholder="Item name" />
+                </div>
+                <div class="field-group" style="margin-bottom:6px;">
                   <label>Qty</label>
                   <input type="number" min="1" data-item-qty="${idx}" value="${item.qty}" />
                 </div>
-                <div class="field-group">
-                  <label>Unit Price (\u20B9)</label>
+                <div class="field-group" style="margin-bottom:6px;">
+                  <label>Rate (\u20B9)</label>
                   <input type="number" min="0" step="1" data-item-price="${idx}" value="${item.price}" />
                 </div>
               </div>
-              <div class="section-bar" style="margin-top:4px;">
-                <span>Split Between</span>
-                <button type="button" class="btn btn-ghost btn-sm" data-toggle-all="${idx}">Toggle All</button>
-              </div>
-              <div class="chips">
+
+              <div class="chips" style="margin:6px 0;">
+                <button type="button" class="chip ${allPicked ? "selected" : ""}" data-toggle-all="${idx}">All</button>
                 ${state.members.map((m) => {
                   const on = item.participants.includes(m.id);
                   return '<span class="chip ' + (on ? "selected" : "") + '" data-toggle-p="' + idx + ":" + m.id + '">' + m.name + "</span>";
                 }).join("")}
               </div>
-              <div style="display:flex; justify-content:space-between; font-size:0.82rem; color:var(--text-secondary); margin-top:6px;">
-                <span>Subtotal: <b>\u20B9${lineTotal}</b></span>
-                <span>Per person: <b>\u20B9${perHead}</b></span>
+
+              <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.82rem; color:var(--text-secondary);">
+                <span>\u20B9${lineTotal} \u00B7 \u20B9${perHead}/person</span>
+                ${localDraft.items.length > 1 ? '<button type="button" class="btn btn-ghost btn-sm" data-rm-item="' + idx + '">Remove</button>' : ""}
               </div>
-              ${localDraft.items.length > 1 ? '<div style="margin-top:8px;"><button type="button" class="btn btn-ghost btn-sm" data-rm-item="' + idx + '">Remove Item</button></div>' : ""}
             </div>
           `;
         })
         .join("")}
 
-      <button type="button" class="btn" id="addItemBtn" style="width:100%; margin-bottom:14px;">+ Add Item</button>
-
-      <div class="line-block">
-        <div style="display:flex; justify-content:space-between; font-weight:700; margin-bottom:8px;">
-          <span>Total Bill</span>
-          <span>\u20B9${round2(grandTotal)}</span>
-        </div>
-        ${state.members.map((m) => '<div style="display:flex; justify-content:space-between; font-size:0.86rem; color:var(--text-secondary); padding:2px 0;"><span>' + m.name + ' (@' + m.userId + ')</span><b>\u20B9' + (totals[m.id] || 0) + "</b></div>").join("")}
+      <div class="action-row" style="margin-bottom:16px;">
+        <button type="button" class="btn btn-sm" id="addItemBtn">+ Add Line</button>
       </div>
 
-      <button type="button" class="btn btn-primary" id="saveSplitBtn">Create & Share Dues</button>
+      <div class="line-block" style="border-top:1px solid var(--border-strong);">
+        ${state.members.map((m) => '<div style="display:flex; justify-content:space-between; font-size:0.86rem; color:var(--text-secondary); padding:3px 0;"><span>' + m.name + '</span><b>\u20B9' + (totals[m.id] || 0) + "</b></div>").join("")}
+      </div>
+
+      <button type="button" class="btn btn-primary" id="saveSplitBtn">Save Bill</button>
     </div>
   `;
 }
@@ -800,6 +794,77 @@ function renderDuesTab(currentUserId, isAdmin) {
   `;
 }
 
+function computeUserInsights(userId) {
+  const paidWholeTotal = state.debts
+    .filter((d) => d.payerId === userId)
+    .reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
+
+  const receivedFromOthers = state.debts
+    .filter((d) => d.payerId === userId && d.status === "settled")
+    .reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
+
+  const awaitingFromOthers = state.debts
+    .filter((d) => d.payerId === userId && d.status !== "settled")
+    .reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
+
+  const currentDebt = state.debts
+    .filter((d) => d.debtorId === userId && d.status !== "settled")
+    .reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
+
+  return {
+    paidWholeTotal: round2(paidWholeTotal),
+    receivedFromOthers: round2(receivedFromOthers),
+    awaitingFromOthers: round2(awaitingFromOthers),
+    currentDebt: round2(currentDebt),
+  };
+}
+
+function renderProfileGraphs(userId) {
+  const stats = computeUserInsights(userId);
+  const maxVal = Math.max(stats.paidWholeTotal, stats.receivedFromOthers, stats.currentDebt, 1);
+  const wPaid = Math.round((stats.paidWholeTotal / maxVal) * 100);
+  const wRecv = Math.round((stats.receivedFromOthers / maxVal) * 100);
+  const wDebt = Math.round((stats.currentDebt / maxVal) * 100);
+
+  return `
+    <div class="line-block" style="margin-top:18px;">
+      <div class="section-bar" style="margin-top:0;">
+        <h2>Your Ledger Breakdown</h2>
+        <span>Profile overview</span>
+      </div>
+
+      <div class="summary-strip" style="margin-bottom:14px;">
+        <div class="stat-item">
+          <div class="stat-label">Whole Bills Paid</div>
+          <div class="stat-value">\u20B9${stats.paidWholeTotal}</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-label">Sent / Settled to You</div>
+          <div class="stat-value get">\u20B9${stats.receivedFromOthers}</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-label">Your Debt</div>
+          <div class="stat-value owe">\u20B9${stats.currentDebt}</div>
+        </div>
+      </div>
+
+      <svg viewBox="0 0 360 108" width="100%" role="img" aria-label="Ledger comparison bars" style="display:block; overflow:visible;">
+        <text x="0" y="16" fill="#cbd5e1" font-size="12" font-weight="600">Paid Whole Bills (\u20B9${stats.paidWholeTotal})</text>
+        <rect x="0" y="22" width="360" height="8" rx="4" fill="#1b222c" />
+        <rect x="0" y="22" width="${Math.max(wPaid * 3.6, stats.paidWholeTotal > 0 ? 10 : 0)}" height="8" rx="4" fill="#f1f5f9" />
+
+        <text x="0" y="52" fill="#cbd5e1" font-size="12" font-weight="600">Received From Others (\u20B9${stats.receivedFromOthers} settled \u00B7 \u20B9${stats.awaitingFromOthers} open)</text>
+        <rect x="0" y="58" width="360" height="8" rx="4" fill="#1b222c" />
+        <rect x="0" y="58" width="${Math.max(wRecv * 3.6, stats.receivedFromOthers > 0 ? 10 : 0)}" height="8" rx="4" fill="#10b981" />
+
+        <text x="0" y="88" fill="#cbd5e1" font-size="12" font-weight="600">Your Active Debt (\u20B9${stats.currentDebt})</text>
+        <rect x="0" y="94" width="360" height="8" rx="4" fill="#1b222c" />
+        <rect x="0" y="94" width="${Math.max(wDebt * 3.6, stats.currentDebt > 0 ? 10 : 0)}" height="8" rx="4" fill="#ec4899" />
+      </svg>
+    </div>
+  `;
+}
+
 function renderProfileTab(user) {
   return `
     <div class="line-block">
@@ -837,6 +902,7 @@ function renderProfileTab(user) {
 
       <button type="button" class="btn btn-primary" id="saveProfileBtn">Save Profile</button>
     </div>
+    ${renderProfileGraphs(user.id)}
   `;
 }
 
