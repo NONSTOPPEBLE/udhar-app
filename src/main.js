@@ -159,6 +159,7 @@ function connectCloudIfConfigured() {
         if (approved && !approved.isAdmin) {
           state.activeUserId = approved.id;
           state.isLoggedIn = true;
+    touchMemberPresence();
           saveLocalOnly();
         }
       }
@@ -192,6 +193,37 @@ function connectCloudIfConfigured() {
     cloudDocRef = null;
     syncMode = "local";
   }
+}
+
+let presenceTimer = null;
+
+function touchMemberPresence() {
+  if (!state.isLoggedIn || !state.activeUserId) return;
+  const now = Date.now();
+  state.members = state.members.map((m) =>
+    m.id === state.activeUserId ? { ...m, lastSeen: now } : m
+  );
+  saveState();
+}
+
+function getPresenceLabel(member) {
+  if (!member?.lastSeen) return "Offline";
+  const diffSec = Math.floor((Date.now() - Number(member.lastSeen)) / 1000);
+  if (diffSec < 45) return "Online";
+  if (diffSec < 3600) return `${Math.max(1, Math.floor(diffSec / 60))}m ago`;
+  const hrs = Math.floor(diffSec / 3600);
+  if (hrs < 24) return `${hrs}h ago`;
+  return `${Math.floor(hrs / 24)}d ago`;
+}
+
+function startPresenceHeartbeat() {
+  if (presenceTimer) clearInterval(presenceTimer);
+  touchMemberPresence();
+  presenceTimer = setInterval(() => {
+    if (document.visibilityState === "visible" && state.isLoggedIn) {
+      touchMemberPresence();
+    }
+  }, 20000);
 }
 
 function getMemberName(id) {
@@ -501,6 +533,7 @@ function render() {
   `;
 
   bindAppEvents(isAdmin);
+  if (state.isLoggedIn && !presenceTimer) startPresenceHeartbeat();
   hydrateAutoQrs();
 }
 
@@ -763,7 +796,7 @@ function renderAdminView(isAdmin) {
           .map(
             (m) => `
             <span class="chip ${m.isAdmin ? "on" : ""}">
-              ${m.name}${m.isAdmin ? " \u00B7 Admin" : m.approved ? " \u00B7 Joined" : ""}
+              ${m.name} \u00B7 ${getPresenceLabel(m)}${m.isAdmin ? " \u00B7 Admin" : ""}
               ${
                 isAdmin && !m.isAdmin
                   ? `<button type="button" class="ghost-link" style="color:inherit; padding:0 2px;" data-remove-member="${m.id}">\u2715</button>`
@@ -913,6 +946,7 @@ function bindLoginEvents() {
         }
         state.activeUserId = approved.id;
         state.isLoggedIn = true;
+    touchMemberPresence();
         state.needsInviteCode = false;
         saveLocalOnly();
         render();
@@ -934,6 +968,7 @@ function bindLoginEvents() {
     if (!verifyAdminPin(`Enter 4-digit Admin PIN for ${adminMember.name}:`)) return;
     state.activeUserId = adminMember.id;
     state.isLoggedIn = true;
+    touchMemberPresence();
     state.needsInviteCode = false;
     saveLocalOnly();
     render();
@@ -987,6 +1022,7 @@ function bindLoginEvents() {
     state.activeUserId = memberId;
     state.needsInviteCode = false;
     state.isLoggedIn = true;
+    touchMemberPresence();
     saveState();
     render();
   });
