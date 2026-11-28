@@ -1,0 +1,17 @@
+{
+  "name": "Udhar Ledger",
+  "short_name": "Udhar",
+  "start_url": "/udhar-app/",
+  "scope": "/udhar-app/",
+  "display": "standalone",
+  "background_color": "#081328",
+  "theme_color": "#081328",
+  "icons": [
+    {
+      "src": "/udhar-app/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
