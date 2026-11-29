@@ -608,24 +608,25 @@ function computeShares(items) {
     totals[m.id] = 0;
     breakdowns[m.id] = [];
   }
-  for (const item of items) {
-    const unitPrice = Number(item.price) || 0;
+  for (const item of items || []) {
+    const qty = Math.max(1, Number(item.qty) || 1);
+    const price = Number(item.price) || 0;
+    const lineTotal = round2(qty * price);
     const sharesMap = getItemSharesMap(item, state.members);
     const totalPortions = Object.values(sharesMap).reduce((s, c) => s + c, 0);
-    if (unitPrice <= 0 || totalPortions <= 0) continue;
+    if (lineTotal <= 0 || totalPortions <= 0) continue;
 
-    const isBulkQtyMode = Boolean(item.showQty) && Number(item.qty) > 1;
-    const lineTotal = isBulkQtyMode ? round2(Number(item.qty) * unitPrice) : round2(unitPrice * totalPortions);
-    const perPortionCost = isBulkQtyMode ? lineTotal / totalPortions : unitPrice;
+    const perPortionCost = lineTotal / totalPortions;
     const label = (item.name || "").trim() || "Item";
     const entries = Object.entries(sharesMap);
     let allocated = 0;
 
     entries.forEach(([uid, count], idx) => {
       if (!(uid in totals)) return;
-      const share = isBulkQtyMode && idx === entries.length - 1
-        ? round2(lineTotal - allocated)
-        : round2(perPortionCost * count);
+      const share =
+        idx === entries.length - 1
+          ? round2(lineTotal - allocated)
+          : round2(perPortionCost * count);
       allocated = round2(allocated + share);
       totals[uid] = round2(totals[uid] + share);
       breakdowns[uid].push(`${label}${count > 1 ? ` ${count}x` : ""} (\u20B9${share})`);
@@ -788,13 +789,10 @@ function renderSplitTab() {
     localDraft.payerId = state.session.userId || state.members[0].id;
   }
   const { totals } = computeShares(localDraft.items);
-  const grandTotal = localDraft.items.reduce((sum, it) => {
-    const p = Number(it.price) || 0;
-    const sMap = getItemSharesMap(it, state.members);
-    const tPortions = Object.values(sMap).reduce((a, b) => a + b, 0);
-    const isBulk = Boolean(it.showQty) && Number(it.qty) > 1;
-    return sum + (isBulk ? round2(Number(it.qty) * p) : round2(p * Math.max(1, tPortions)));
-  }, 0);
+  const grandTotal = localDraft.items.reduce(
+    (sum, it) => sum + round2((Math.max(1, Number(it.qty) || 1)) * (Number(it.price) || 0)),
+    0
+  );
   const presets = ["Chai & Snacks", "Dinner", "Travel", "Groceries"];
   const segColors = ["#ec4899", "#10b981", "#38bdf8", "#f59e0b", "#a78bfa", "#fb7185"];
 
@@ -827,10 +825,8 @@ function renderSplitTab() {
         .map((item, idx) => {
           const sharesMap = getItemSharesMap(item, state.members);
           const totalPortions = Object.values(sharesMap).reduce((s, c) => s + c, 0);
-          const unitPrice = Number(item.price) || 0;
-          const isBulk = Boolean(item.showQty) && Number(item.qty) > 1;
-          const lineTotal = isBulk ? round2(Number(item.qty) * unitPrice) : round2(unitPrice * Math.max(1, totalPortions));
-          const perPortion = isBulk && totalPortions > 0 ? round2(lineTotal / totalPortions) : round2(unitPrice);
+          const lineTotal = round2((Math.max(1, Number(item.qty) || 1)) * (Number(item.price) || 0));
+          const perPortion = totalPortions > 0 ? round2(lineTotal / totalPortions) : round2(lineTotal);
           const allPicked = state.members.length > 0 && state.members.every((m) => (sharesMap[m.id] || 0) === 1);
           const showQty = Boolean(item.showQty) || Number(item.qty) > 1;
 
