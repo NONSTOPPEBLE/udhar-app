@@ -19,8 +19,10 @@ const STORAGE_KEY = "udhar_ledger_v8";
 const ADMIN_EMAIL = "vatsalgame28@gmail.com";
 const DRAFT_PREFIX = "udhar_draft_v8_";
 const SYNC_CFG_KEY = "udhar_firebase_cfg_v1";
-const ADMIN_PIN_KEY = "udhar_admin_pin_v1";
-const ADMIN_UNLOCK_KEY = "udhar_admin_unlocked_v1";
+const ADMIN_PIN_HASH_KEY = "udhar_admin_pin_hash_v2";
+let adminUnlockedInMemory = false;
+let adminPinAttempts = 0;
+let adminLockUntil = 0;
 
 const EMBEDDED_FIREBASE_CONFIG = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || "",
@@ -205,23 +207,97 @@ function isUserIdTaken(candidate, excludeId = "") {
   );
 }
 
-function getAdminPin() {
-  return localStorage.getItem(ADMIN_PIN_KEY) || "1234";
+async function hashPin(pin) {
+  const data = new TextEncoder().encode("udhar-salt-v2:" + ADMIN_EMAIL + ":" + String(pin || "").trim());
+  const buf = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function getStoredAdminPinHash() {
+  if (cloudDb) {
+    try {
+      const snap = await getDoc(doc(cloudDb, "udhar_security", "admin"));
+      if (snap.exists() && snap.data()?.pinHash) {
+        localStorage.setItem(ADMIN_PIN_HASH_KEY, snap.data().pinHash);
+        return snap.data().pinHash;
+      }
+    } catch {}
+  }
+  return localStorage.getItem(ADMIN_PIN_HASH_KEY) || "";
+}
+
+async function setStoredAdminPinHash(hash) {
+  localStorage.setItem(ADMIN_PIN_HASH_KEY, hash);
+  if (cloudDb) {
+    try {
+      await setDoc(
+        doc(cloudDb, "udhar_security", "admin"),
+        { pinHash: hash, adminEmail: ADMIN_EMAIL, updatedAt: Date.now() },
+        { merge: true }
+      );
+    } catch {}
+  }
+}
+
+function isVerifiedAdminSession() {
+  if (!firebaseAuth || !firebaseAuth.currentUser) return false;
+  const authEmail = normalizeEmail(firebaseAuth.currentUser.email);
+  return authEmail === ADMIN_EMAIL && firebaseAuth.currentUser.emailVerified === true;
 }
 
 function isAdminUnlocked() {
-  return sessionStorage.getItem(ADMIN_UNLOCK_KEY) === "1";
+  return adminUnlockedInMemory === true && isVerifiedAdminSession();
 }
 
-function verifyAdminPin(promptText = "Enter 4-digit Admin PIN:") {
+async function verifyAdminPin(promptText = "Enter your 6-digit Admin Security PIN:") {
+  if (!isVerifiedAdminSession()) {
+    window.alert("Access denied. Sign in with Google (" + ADMIN_EMAIL + ") first.");
+    return false;
+  }
   if (isAdminUnlocked()) return true;
-  const entered = window.prompt(promptText);
-  if (entered === null) return false;
-  if (entered.trim() === getAdminPin()) {
-    sessionStorage.setItem(ADMIN_UNLOCK_KEY, "1");
+
+  if (Date.now() < adminLockUntil) {
+    const secs = Math.ceil((adminLockUntil - Date.now()) / 1000);
+    window.alert("Too many failed attempts. Locked for " + secs + "s.");
+    return false;
+  }
+
+  const existingHash = await getStoredAdminPinHash();
+  if (!existingHash) {
+    const setupPin = window.prompt("First-time Admin Setup: Create a strong 6-digit Admin PIN:");
+    if (!setupPin || !/^\d{6}$/.test(setupPin.trim())) {
+      window.alert("Admin PIN must be exactly 6 digits.");
+      return false;
+    }
+    const confirmPin = window.prompt("Confirm your 6-digit Admin PIN:");
+    if (confirmPin !== setupPin) {
+      window.alert("PINs did not match.");
+      return false;
+    }
+    const newHash = await hashPin(setupPin.trim());
+    await setStoredAdminPinHash(newHash);
+    adminUnlockedInMemory = true;
+    adminPinAttempts = 0;
     return true;
   }
-  window.alert("Incorrect Admin PIN.");
+
+  const entered = window.prompt(promptText);
+  if (entered === null) return false;
+  const enteredHash = await hashPin(entered.trim());
+  if (enteredHash === existingHash) {
+    adminUnlockedInMemory = true;
+    adminPinAttempts = 0;
+    return true;
+  }
+
+  adminPinAttempts++;
+  if (adminPinAttempts >= 3) {
+    adminLockUntil = Date.now() + 5 * 60 * 1000;
+    adminPinAttempts = 0;
+    window.alert("3 wrong PIN attempts. Admin locked for 5 minutes.");
+  } else {
+    window.alert("Incorrect Admin PIN (" + (3 - adminPinAttempts) + " attempts left).");
+  }
   return false;
 }
 
@@ -320,10 +396,10 @@ async function resolveCanonicalMemberFromCloud(identifier) {
   }
 }
 
-function finalizeAuthenticatedMember(member, fallbackPhoto = "") {
+async function finalizeAuthenticatedMember(member, fallbackPhoto = "") {
   const email = normalizeEmail(member.email);
   const isTargetAdmin = email === ADMIN_EMAIL;
-  if (isTargetAdmin && !verifyAdminPin("Enter 4-digit Admin PIN for " + ADMIN_EMAIL + ":")) {
+  if (isTargetAdmin && !(await verifyAdminPin("Enter 6-digit Admin PIN for " + ADMIN_EMAIL + ":"))) {
     return false;
   }
   state.members = enforceAdminEmail(
@@ -364,7 +440,7 @@ async function handleGoogleUserProfile(gUser) {
 
   let member = await resolveCanonicalMemberFromCloud(email);
   if (member) {
-    finalizeAuthenticatedMember(member, photoURL);
+    await finalizeAuthenticatedMember(member, photoURL);
     return;
   }
 
@@ -372,7 +448,7 @@ async function handleGoogleUserProfile(gUser) {
   if (email === ADMIN_EMAIL) {
     state.members = enforceAdminEmail(state.members);
     const adminMember = state.members.find((m) => normalizeEmail(m.email) === ADMIN_EMAIL);
-    finalizeAuthenticatedMember(adminMember, photoURL);
+    await finalizeAuthenticatedMember(adminMember, photoURL);
     return;
   }
 
@@ -1470,8 +1546,8 @@ function renderSettingsTab(activeUser, isAdmin) {
       </div>
 
       ${
-        !isAdmin
-          ? '<div class="line-block"><button type="button" class="btn btn-primary" id="unlockAdminBtn">Verify PIN</button></div>'
+        !isAdmin && normalizeEmail(activeUser.email) === ADMIN_EMAIL
+          ? '<div class="line-block"><button type="button" class="btn btn-primary" id="unlockAdminBtn">Unlock Admin Session</button></div>'
           : ""
       }
 
@@ -1715,7 +1791,7 @@ function bindAuthEvents() {
     render();
   });
 
-  document.getElementById("adminSignInBtn")?.addEventListener("click", () => {
+  document.getElementById("adminSignInBtn")?.addEventListener("click", async () => {
     const email = (document.getElementById("adminEmailInput")?.value || "")
       .trim()
       .toLowerCase();
@@ -1724,11 +1800,16 @@ function bindAuthEvents() {
       window.alert("Access denied. Only " + ADMIN_EMAIL + " is authorized as Admin.");
       return;
     }
-    if (pin !== getAdminPin()) {
+    if (!isVerifiedAdminSession()) {
+      window.alert("Google verification required first. Use 'Continue with Google' with " + ADMIN_EMAIL + ".");
+      return;
+    }
+    const existingHash = await getStoredAdminPinHash();
+    if (!existingHash || (await hashPin(pin)) !== existingHash) {
       window.alert("Incorrect Admin PIN.");
       return;
     }
-    sessionStorage.setItem(ADMIN_UNLOCK_KEY, "1");
+    adminUnlockedInMemory = true;
     state.members = enforceAdminEmail(state.members);
     const adminMember = state.members.find((m) => m.role === "admin");
 
@@ -1813,7 +1894,7 @@ function bindMainEvents(activeUser, isAdmin) {
     if (target.closest("#headerLogoutBtn") || target.closest("#signOutBtn")) {
       e.preventDefault();
       if (activeUser.role === "admin") {
-        sessionStorage.removeItem(ADMIN_UNLOCK_KEY);
+        adminUnlockedInMemory = false;
       }
       if (firebaseAuth) {
         signOut(firebaseAuth).catch(() => {});
@@ -1963,13 +2044,13 @@ function bindMainEvents(activeUser, isAdmin) {
     }
 
     if (target.closest("#unlockAdminBtn")) {
-      if (activeUser.role !== "admin") {
-        window.alert("Admin access is restricted to " + ADMIN_EMAIL + ".");
+      if (normalizeEmail(activeUser.email) !== ADMIN_EMAIL || !isVerifiedAdminSession()) {
+        window.alert("Access denied.");
         return;
       }
-      if (verifyAdminPin()) {
-        render();
-      }
+      verifyAdminPin().then((ok) => {
+        if (ok) render();
+      });
       return;
     }
 
@@ -2035,19 +2116,21 @@ function bindMainEvents(activeUser, isAdmin) {
     }
 
     if (target.closest("#changePinBtn") && isAdmin) {
-      const nextPin = window.prompt("Enter new 4-digit Admin PIN:", getAdminPin());
-      if (nextPin && /^\d{4}$/.test(nextPin.trim())) {
-        localStorage.setItem(ADMIN_PIN_KEY, nextPin.trim());
-        triggerSubtleSplitNotice("Updated Admin PIN");
-        render();
+      const nextPin = window.prompt("Enter new 6-digit Admin PIN:");
+      if (nextPin && /^\d{6}$/.test(nextPin.trim())) {
+        hashPin(nextPin.trim()).then(async (h) => {
+          await setStoredAdminPinHash(h);
+          triggerSubtleSplitNotice("Updated 6-digit Admin PIN");
+          render();
+        });
       } else if (nextPin !== null) {
-        window.alert("PIN must be exactly 4 digits.");
+        window.alert("PIN must be exactly 6 digits.");
       }
       return;
     }
 
     if (target.closest("#lockPinBtn")) {
-      sessionStorage.removeItem(ADMIN_UNLOCK_KEY);
+      adminUnlockedInMemory = false;
       render();
       return;
     }
