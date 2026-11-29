@@ -350,6 +350,91 @@ function getFirebaseConfig() {
   return FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.projectId ? FIREBASE_CONFIG : null;
 }
 
+
+async function syncUserRecordsToFirestore(member) {
+  try {
+    if (!member || !cloudDocRef) return;
+    const db = cloudDocRef.firestore;
+    const emailKey = String(member.email || "").trim().toLowerCase();
+    const handleKey = sanitizeHandle(member.userId || member.name || "");
+    const now = Date.now();
+    const writes = [];
+
+    if (emailKey) {
+      writes.push(
+        setDoc(
+          doc(db, "udhar_users", emailKey),
+          {
+            id: member.id,
+            userId: handleKey || member.userId || "",
+            name: member.name || "Member",
+            email: emailKey,
+            role: member.role || "member",
+            upiId: member.upiId || "",
+            avatarDataUrl: member.avatarDataUrl || "",
+            passwordHash: member.passwordHash || "",
+            groupCode: state.groupCode || "hostel-circle",
+            updatedAt: now,
+          },
+          { merge: true }
+        )
+      );
+    }
+
+    if (handleKey) {
+      writes.push(
+        setDoc(
+          doc(db, "udhar_handles", handleKey),
+          {
+            id: member.id,
+            email: emailKey,
+            userId: handleKey,
+            updatedAt: now,
+          },
+          { merge: true }
+        )
+      );
+    }
+
+    if (member.id) {
+      const userDebts = (state.debts || []).filter(
+        (d) => d && (d.payerId === member.id || d.debtorId === member.id)
+      );
+      writes.push(
+        setDoc(
+          doc(db, "udhar_individual", String(member.id)),
+          {
+            userId: member.id,
+            handle: handleKey,
+            name: member.name || "Member",
+            email: emailKey,
+            groupCode: state.groupCode || "hostel-circle",
+            debts: userDebts,
+            updatedAt: now,
+          },
+          { merge: true }
+        )
+      );
+    }
+
+    writes.push(
+      setDoc(
+        doc(db, "rooms", "main-room"),
+        {
+          groupCode: state.groupCode || "hostel-circle",
+          members: state.members || [],
+          updatedAt: now,
+        },
+        { merge: true }
+      )
+    );
+
+    await Promise.all(writes);
+  } catch (err) {
+    lastSyncError = err?.code || escapeHtml(err?.message) || "User sync error";
+  }
+}
+
 function initCloudSync() {
   if (unsubscribeCloud) {
     unsubscribeCloud();
@@ -389,8 +474,10 @@ function initCloudSync() {
         const prevMembersJson = JSON.stringify(state.members);
         const prevDebtsJson = JSON.stringify(state.debts);
 
-        const mergedMembers = enforceAdminEmail(mergeById(state.members, remote.members));
-        const mergedDebts = mergeById(state.debts, remote.debts);
+        const remoteMembers = Array.isArray(remote.members) && remote.members.length ? remote.members : state.members;
+        const remoteDebts = Array.isArray(remote.debts) ? remote.debts : state.debts;
+        const mergedMembers = enforceAdminEmail(remoteMembers);
+        const mergedDebts = remoteDebts;
 
         state.groupCode = remote.groupCode || state.groupCode;
         state.members = mergedMembers.length ? mergedMembers : state.members;
@@ -430,10 +517,10 @@ async function refreshFromCloudOnce() {
     const remote = snap.data() || {};
     state.groupCode = remote.groupCode || state.groupCode;
     if (Array.isArray(remote.members) && remote.members.length) {
-      state.members = enforceAdminEmail(mergeById(state.members, remote.members));
+      state.members = enforceAdminEmail(remote.members);
     }
     if (Array.isArray(remote.debts)) {
-      state.debts = mergeById(state.debts, remote.debts);
+      state.debts = remote.debts;
     }
     saveLocalOnly();
   } catch (err) {
@@ -522,19 +609,23 @@ function computeShares(items) {
     breakdowns[m.id] = [];
   }
   for (const item of items) {
-    const lineTotal = round2((Number(item.qty) || 1) * (Number(item.price) || 0));
+    const unitPrice = Number(item.price) || 0;
     const sharesMap = getItemSharesMap(item, state.members);
     const totalPortions = Object.values(sharesMap).reduce((s, c) => s + c, 0);
-    if (lineTotal <= 0 || totalPortions <= 0) continue;
+    if (unitPrice <= 0 || totalPortions <= 0) continue;
 
-    const unitCost = lineTotal / totalPortions;
+    const isBulkQtyMode = Boolean(item.showQty) && Number(item.qty) > 1;
+    const lineTotal = isBulkQtyMode ? round2(Number(item.qty) * unitPrice) : round2(unitPrice * totalPortions);
+    const perPortionCost = isBulkQtyMode ? lineTotal / totalPortions : unitPrice;
     const label = (item.name || "").trim() || "Item";
     const entries = Object.entries(sharesMap);
     let allocated = 0;
 
     entries.forEach(([uid, count], idx) => {
       if (!(uid in totals)) return;
-      const share = idx === entries.length - 1 ? round2(lineTotal - allocated) : round2(unitCost * count);
+      const share = isBulkQtyMode && idx === entries.length - 1
+        ? round2(lineTotal - allocated)
+        : round2(perPortionCost * count);
       allocated = round2(allocated + share);
       totals[uid] = round2(totals[uid] + share);
       breakdowns[uid].push(`${label}${count > 1 ? ` ${count}x` : ""} (\u20B9${share})`);
@@ -566,7 +657,8 @@ function computeUserInsights(userId) {
 function buildUpiLink(debt) {
   const pa = getMemberUpi(debt.payerId);
   if (!pa) return "";
-  return `upi://pay?pa=${encodeURIComponent(pa)}&pn=${encodeURIComponent(getMemberName(debt.payerId))}&am=${Number(debt.amount || 0).toFixed(2)}&cu=INR&tn=${encodeURIComponent("Udhar: " + (debt.title || "Bill"))}`;
+  const cleanAmt = Math.max(1, Math.round(Number(debt.amount || 0)));
+  return `upi://pay?pa=${encodeURIComponent(pa)}&pn=${encodeURIComponent(getMemberName(debt.payerId))}&am=${cleanAmt}&cu=INR`;
 }
 
 async function hydrateQrs() {
@@ -696,7 +788,13 @@ function renderSplitTab() {
     localDraft.payerId = state.session.userId || state.members[0].id;
   }
   const { totals } = computeShares(localDraft.items);
-  const grandTotal = localDraft.items.reduce((sum, it) => sum + round2((Number(it.qty) || 1) * (Number(it.price) || 0)), 0);
+  const grandTotal = localDraft.items.reduce((sum, it) => {
+    const p = Number(it.price) || 0;
+    const sMap = getItemSharesMap(it, state.members);
+    const tPortions = Object.values(sMap).reduce((a, b) => a + b, 0);
+    const isBulk = Boolean(it.showQty) && Number(it.qty) > 1;
+    return sum + (isBulk ? round2(Number(it.qty) * p) : round2(p * Math.max(1, tPortions)));
+  }, 0);
   const presets = ["Chai & Snacks", "Dinner", "Travel", "Groceries"];
   const segColors = ["#ec4899", "#10b981", "#38bdf8", "#f59e0b", "#a78bfa", "#fb7185"];
 
@@ -727,10 +825,12 @@ function renderSplitTab() {
       </div>
       ${localDraft.items
         .map((item, idx) => {
-          const lineTotal = round2((Number(item.qty) || 1) * (Number(item.price) || 0));
           const sharesMap = getItemSharesMap(item, state.members);
           const totalPortions = Object.values(sharesMap).reduce((s, c) => s + c, 0);
-          const perPortion = totalPortions > 0 ? round2(lineTotal / totalPortions) : 0;
+          const unitPrice = Number(item.price) || 0;
+          const isBulk = Boolean(item.showQty) && Number(item.qty) > 1;
+          const lineTotal = isBulk ? round2(Number(item.qty) * unitPrice) : round2(unitPrice * Math.max(1, totalPortions));
+          const perPortion = isBulk && totalPortions > 0 ? round2(lineTotal / totalPortions) : round2(unitPrice);
           const allPicked = state.members.length > 0 && state.members.every((m) => (sharesMap[m.id] || 0) === 1);
           const showQty = Boolean(item.showQty) || Number(item.qty) > 1;
 
@@ -1199,6 +1299,7 @@ function bindAuthEvents() {
       state.session = { loggedIn: true, userId: member.id, role: member.role, pendingEmail: email, pendingName: handle, pendingRole: member.role };
       localDraft = loadUserDraft(member.id, state.members);
       saveState();
+      await syncUserRecordsToFirestore(member);
       render();
     } finally {
       if (btn) {
