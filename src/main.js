@@ -1727,9 +1727,8 @@ function bindAuthEvents() {
       }
     } catch (err) {
       if (err?.code === "auth/popup-blocked") {
-        await signInWithRedirect(firebaseAuth, provider);
-        return;
-      }
+    window.alert("Popup was blocked by browser. Allow popups for nonstoppeble.github.io and tap Continue with Google again.");
+  }
       if (btn) {
         btn.disabled = false;
         btn.innerHTML = '<span style="color:#4285F4; font-weight:900;">G</span> Continue with Google';
