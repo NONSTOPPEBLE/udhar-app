@@ -1,665 +1,1842 @@
+import QRCode from "qrcode";
 import "./style.css";
-import {
-  ADMIN_EMAIL,
-  loginWithGoogle,
-  logoutFirebase,
-  subscribeAuth,
-  loadRoomOnce,
-  saveRoomData,
-  subscribeRoom,
-} from "./firebase.js";
-import {
-  slugHandle,
-  formatINR,
-  hashPin,
-  computeBalances,
-  simplifyDebts,
-} from "./ledger.js";
+import { initializeApp } from "firebase/app";
+import { getFirestore, doc, onSnapshot, setDoc } from "firebase/firestore";
 
-const LOCAL_DATA_KEY = "udhar_v2_room_data";
-const SESSION_KEY = "udhar_v2_session";
-const PIN_HASH_KEY = "udhar_v2_admin_pin_hash";
+const STORAGE_KEY = "udhar_ledger_v8";
+const ADMIN_EMAIL = "vatsalgame28@gmail.com";
+const DRAFT_PREFIX = "udhar_draft_v8_";
+const SYNC_CFG_KEY = "udhar_firebase_cfg_v1";
+const ADMIN_PIN_KEY = "udhar_admin_pin_v1";
+const ADMIN_UNLOCK_KEY = "udhar_admin_unlocked_v1";
 
-function loadLocalRoom() {
-  try {
-    const raw = localStorage.getItem(LOCAL_DATA_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      return {
-        roomId: parsed.roomId || "main-room",
-        members: Array.isArray(parsed.members) ? parsed.members : [],
-        expenses: Array.isArray(parsed.expenses) ? parsed.expenses : [],
-        settlements: Array.isArray(parsed.settlements) ? parsed.settlements : [],
-      };
-    }
-  } catch {}
-  return { roomId: "main-room", members: [], expenses: [], settlements: [] };
-}
+const EMBEDDED_FIREBASE_CONFIG = {
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || "AIzaSyDg9yDla0yrbyjGlmH4FqXR1IvTwcOF_ps",
+  authDomain: "udhar-app-9c23e.firebaseapp.com",
+  databaseURL: "https://udhar-app-9c23e-default-rtdb.firebaseio.com",
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || "udhar-app-9c23e",
+  storageBucket: "udhar-app-9c23e.firebasestorage.app",
+  messagingSenderId: "750033284553",
+  appId: "1:750033284553:web:27634be5d0452cb7dccc18",
+  measurementId: "G-QDK3PR64KJ",
+};
 
-function loadSession() {
-  try {
-    const raw = localStorage.getItem(SESSION_KEY);
-    if (raw) return JSON.parse(raw);
-  } catch {}
-  return { loggedIn: false, role: "member", email: "", name: "", handle: "", googleVerified: false };
-}
-
-let room = loadLocalRoom();
-let session = loadSession();
-let authMode = "member"; // "member" | "admin"
-let activeTab = "split"; // "split" | "dues" | "members" | "settings"
-let syncStatus = "Connecting...";
-let unsubscribeRoom = null;
-
-function persistLocal() {
-  localStorage.setItem(LOCAL_DATA_KEY, JSON.stringify(room));
-  localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-}
-
-async function syncToCloud() {
-  persistLocal();
-  try {
-    await saveRoomData(
+function makeEmptyDraft(members) {
+  return {
+    title: "",
+    payerId: members[0]?.id || "u_vatsal",
+    dueDate: new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10),
+    items: [
       {
-        members: room.members,
-        expenses: room.expenses,
-        settlements: room.settlements,
+        id: "i_" + Date.now(),
+        name: "",
+        qty: 1,
+        price: 0,
+        showQty: false,
+        participants: members.map((m) => m.id),
       },
-      room.roomId
-    );
-    syncStatus = "Cloud Synced";
-  } catch (err) {
-    syncStatus = "Local Saved (Offline/Rules)";
-  }
+    ],
+  };
 }
 
-function attachRoomSync() {
-  if (unsubscribeRoom) unsubscribeRoom();
-  unsubscribeRoom = subscribeRoom(
-    room.roomId,
-    (cloud) => {
-      room = {
-        ...room,
-        members: Array.isArray(cloud.members) ? cloud.members : room.members,
-        expenses: Array.isArray(cloud.expenses) ? cloud.expenses : room.expenses,
-        settlements: Array.isArray(cloud.settlements) ? cloud.settlements : room.settlements,
-      };
-      syncStatus = "Cloud Live";
-      persistLocal();
-      render();
-    },
-    () => {
-      syncStatus = "Local Mode";
+const defaultMembers = [
+  {
+    id: "u_vatsal",
+    userId: "vatsal",
+    name: "Vatsal",
+    email: ADMIN_EMAIL,
+    role: "admin",
+    approved: true,
+    upiId: "",
+    avatarDataUrl: "",
+  },
+];
+
+const defaultState = {
+  session: {
+    loggedIn: false,
+    userId: null,
+    role: "member",
+    stage: "auth",
+    pendingEmail: "",
+    pendingName: "",
+    pendingAvatarUrl: "",
+    pendingRole: "member",
+  },
+  activeTab: "split",
+  groupCode: "hostel-circle",
+  inviteCodes: [],
+  members: defaultMembers,
+  debts: [],
+};
+
+let state = loadState();
+let localDraft = loadUserDraft(state.session.userId, state.members);
+let issuedOtpCode = "";
+let cloudDocRef = null;
+let syncMode = "local";
+let unsubscribeCloud = null;
+let presenceTimer = null;
+let menuOpen = false;
+let subtleAlertText = "";
+let subtleAlertTimer = null;
+const qrCache = new Map();
+
+function round2(n) {
+  return Math.round((Number(n) || 0) * 100) / 100;
+}
+
+function sanitizeHandle(raw) {
+  return String(raw || "")
+    .toLowerCase()
+    .trim()
+    .replace(/^@+/, "")
+    .replace(/[^a-z0-9._]/g, "");
+}
+
+function enforceAdminEmail(members) {
+  let hasAdmin = false;
+  const updated = members.map((m) => {
+    const isTarget = m.id === "u_vatsal" || (m.email || "").toLowerCase().trim() === ADMIN_EMAIL;
+    if (isTarget) {
+      hasAdmin = true;
+      return { ...m, email: ADMIN_EMAIL, role: "admin", approved: true };
     }
-  );
-}
-
-function ensureMemberExists({ name, email = "", handle = "" }) {
-  const cleanEmail = email.trim().toLowerCase();
-  const cleanHandle = slugHandle(handle || name || cleanEmail.split("@")[0]);
-  let existing = room.members.find(
-    (m) =>
-      (cleanEmail && m.email?.toLowerCase() === cleanEmail) ||
-      (cleanHandle && m.handle === cleanHandle)
-  );
-  if (!existing) {
-    existing = {
-      id: "m_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
-      name: (name || cleanHandle.replace("@", "") || "Member").trim(),
-      email: cleanEmail,
-      handle: cleanHandle || "@member",
-    };
-    room.members.push(existing);
+    return m.role === "admin" ? { ...m, role: "member" } : m;
+  });
+  if (!hasAdmin) {
+    updated.unshift({
+      id: "u_vatsal",
+      userId: "vatsal",
+      name: "Vatsal",
+      email: ADMIN_EMAIL,
+      role: "admin",
+      approved: true,
+      upiId: "",
+      avatarDataUrl: "",
+    });
   }
-  return existing;
+  return updated;
 }
 
-function escapeHtml(str) {
-  return String(str || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return structuredClone(defaultState);
+    const parsed = JSON.parse(raw);
+    return {
+      ...structuredClone(defaultState),
+      ...parsed,
+      session: { ...structuredClone(defaultState.session), ...(parsed.session || {}) },
+      inviteCodes: Array.isArray(parsed.inviteCodes) ? parsed.inviteCodes : [],
+      members: enforceAdminEmail(
+        Array.isArray(parsed.members) && parsed.members.length ? parsed.members : structuredClone(defaultMembers)
+      ),
+      debts: Array.isArray(parsed.debts) ? parsed.debts : [],
+    };
+  } catch {
+    return structuredClone(defaultState);
+  }
 }
 
-function renderLogin() {
-  const hasSavedPin = Boolean(localStorage.getItem(PIN_HASH_KEY));
+function loadUserDraft(uid, members) {
+  try {
+    const raw = localStorage.getItem(DRAFT_PREFIX + (uid || "guest"));
+    if (!raw) return makeEmptyDraft(members);
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed.items) || !parsed.items.length) return makeEmptyDraft(members);
+    return parsed;
+  } catch {
+    return makeEmptyDraft(members);
+  }
+}
+
+function saveUserDraft() {
+  localStorage.setItem(DRAFT_PREFIX + (state.session.userId || "guest"), JSON.stringify(localDraft));
+}
+
+function saveLocalOnly() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+}
+
+function saveState() {
+  saveLocalOnly();
+  if (cloudDocRef && syncMode === "cloud") {
+    setDoc(
+      cloudDocRef,
+      {
+        groupCode: state.groupCode,
+        inviteCodes: state.inviteCodes,
+        members: state.members,
+        debts: state.debts,
+        updatedAt: Date.now(),
+      },
+      { merge: true }
+    ).catch(() => {});
+  }
+}
+
+function persistAndSync(noticeMsg = "") {
+  saveState();
+  if (noticeMsg) {
+    triggerSubtleSplitNotice(noticeMsg);
+  }
+  render();
+}
+
+function normalizeUserId(raw) {
+  return sanitizeHandle(raw);
+}
+
+function isUserIdTaken(candidate, excludeId = "") {
+  const clean = normalizeUserId(candidate);
+  if (!clean) return true;
+  return state.members.some((m) => m.id !== excludeId && normalizeUserId(m.userId) === clean);
+}
+
+function getAdminPin() {
+  return localStorage.getItem(ADMIN_PIN_KEY) || "1234";
+}
+
+function setAdminPin(nextPin) {
+  localStorage.setItem(ADMIN_PIN_KEY, String(nextPin).trim());
+}
+
+function isAdminUnlocked() {
+  return sessionStorage.getItem(ADMIN_UNLOCK_KEY) === "1";
+}
+
+function verifyAdminPin(promptText = "Enter 4-digit Admin PIN:") {
+  if (isAdminUnlocked()) return true;
+  const entered = window.prompt(promptText);
+  if (entered === null) return false;
+  if (entered.trim() === getAdminPin()) {
+    sessionStorage.setItem(ADMIN_UNLOCK_KEY, "1");
+    return true;
+  }
+  window.alert("Incorrect Admin PIN.");
+  return false;
+}
+
+function generateSixDigitOtp() {
+  return String(Math.floor(100000 + Math.random() * 900000));
+}
+
+function generateInviteCode() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let code = "";
+  for (let i = 0; i < 6; i++) {
+    code += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return code;
+}
+
+function getSavedFirebaseConfig() {
+  try {
+    const raw = localStorage.getItem(SYNC_CFG_KEY);
+    if (raw) {
+      const custom = JSON.parse(raw);
+      if (custom?.apiKey && custom?.projectId) {
+        return { ...EMBEDDED_FIREBASE_CONFIG, ...custom };
+      }
+    }
+  } catch {}
+  return EMBEDDED_FIREBASE_CONFIG?.apiKey && EMBEDDED_FIREBASE_CONFIG?.projectId ? EMBEDDED_FIREBASE_CONFIG : null;
+}
+
+function initCloudSync() {
+  if (unsubscribeCloud) {
+    unsubscribeCloud();
+    unsubscribeCloud = null;
+  }
+  const cfg = getSavedFirebaseConfig();
+  if (!cfg?.apiKey || !cfg?.projectId) {
+    cloudDocRef = null;
+    syncMode = "local";
+    return;
+  }
+
+  try {
+    const app = initializeApp(cfg, "udhar-core");
+    const db = getFirestore(app);
+    const code =
+      (state.groupCode || "hostel-circle")
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9-_]/g, "-") || "hostel-circle";
+    cloudDocRef = doc(db, "udhar_groups", code);
+    syncMode = "cloud";
+
+    unsubscribeCloud = onSnapshot(cloudDocRef, (snap) => {
+      if (snap.exists()) {
+        const remote = snap.data();
+        const nextMembers = enforceAdminEmail(
+          Array.isArray(remote.members) && remote.members.length ? remote.members : state.members
+        );
+        const sessionValid = !state.session.loggedIn || nextMembers.some((m) => m.id === state.session.userId);
+        state = {
+          ...state,
+          session: sessionValid ? state.session : { ...defaultState.session },
+          inviteCodes: Array.isArray(remote.inviteCodes) ? remote.inviteCodes : state.inviteCodes,
+          members: nextMembers,
+          debts: Array.isArray(remote.debts) ? remote.debts : state.debts,
+        };
+        saveLocalOnly();
+        render();
+      } else {
+        saveState();
+      }
+    });
+  } catch {
+    cloudDocRef = null;
+    syncMode = "local";
+  }
+}
+
+function touchPresence() {
+  if (!state.session.loggedIn || !state.session.userId) return;
+  const now = Date.now();
+  state.members = state.members.map((m) => (m.id === state.session.userId ? { ...m, lastSeen: now } : m));
+  saveState();
+}
+
+function presenceText(member) {
+  if (!member?.lastSeen) return "Offline";
+  const sec = Math.floor((Date.now() - Number(member.lastSeen)) / 1000);
+  if (sec < 45) return "Online";
+  if (sec < 3600) return Math.max(1, Math.floor(sec / 60)) + "m ago";
+  if (sec < 86400) return Math.floor(sec / 3600) + "h ago";
+  return Math.floor(sec / 86400) + "d ago";
+}
+
+function getMember(id) {
+  return state.members.find((m) => m.id === id) || state.members[0];
+}
+
+function getMemberName(id) {
+  return getMember(id)?.name || "Member";
+}
+
+function getMemberUpi(id) {
+  return (getMember(id)?.upiId || "").trim();
+}
+
+/**
+ * Resolves profile picture (pfp) depending on available profile data:
+ * 1) Uploaded/saved custom pfp (`avatarDataUrl`)
+ * 2) External/provider pfp URL (`avatarUrl` or `photoURL`)
+ * 3) Fallback initial badge
+ */
+function resolveAvatarSource(member) {
+  const custom = (member?.avatarDataUrl || "").trim();
+  if (custom) return custom;
+  const external = (member?.avatarUrl || member?.photoURL || "").trim();
+  if (external) return external;
+  return "";
+}
+
+function renderAvatar(member) {
+  const src = resolveAvatarSource(member);
+  if (src) {
+    return `<img class="avatar" src="${src}" alt="${member?.name || "User"}" referrerpolicy="no-referrer" />`;
+  }
+  const initial = (member?.name || "U").trim().charAt(0).toUpperCase();
+  return `<span class="avatar">${initial}</span>`;
+}
+
+function buildUpiLink(debt) {
+  const pa = getMemberUpi(debt.payerId);
+  if (!pa) return "";
+  const pn = encodeURIComponent(getMemberName(debt.payerId));
+  const tn = encodeURIComponent("Udhar: " + (debt.title || "Bill"));
+  const am = Number(debt.amount || 0).toFixed(2);
+  return "upi://pay?pa=" + encodeURIComponent(pa) + "&pn=" + pn + "&am=" + am + "&cu=INR&tn=" + tn;
+}
+
+async function hydrateQrs() {
+  for (const d of state.debts) {
+    if (d.status === "settled" || d.fixedQrDataUrl) continue;
+    const uri = buildUpiLink(d);
+    if (!uri) continue;
+    const el = document.querySelector('[data-qr-img="' + d.id + '"]');
+    if (!el) continue;
+    if (qrCache.has(uri)) {
+      el.src = qrCache.get(uri);
+      continue;
+    }
+    try {
+      const url = await QRCode.toDataURL(uri, { width: 200, margin: 1 });
+      qrCache.set(uri, url);
+      el.src = url;
+    } catch {}
+  }
+}
+
+function computeShares(items) {
+  const totals = {};
+  const breakdowns = {};
+  for (const m of state.members) {
+    totals[m.id] = 0;
+    breakdowns[m.id] = [];
+  }
+  for (const item of items) {
+    const lineTotal = round2((Number(item.qty) || 1) * (Number(item.price) || 0));
+    const list = item.participants || [];
+    if (lineTotal <= 0 || !list.length) continue;
+    const share = round2(lineTotal / list.length);
+    const label = (item.name || "").trim() || "Item";
+    for (const uid of list) {
+      if (!(uid in totals)) continue;
+      totals[uid] = round2(totals[uid] + share);
+      breakdowns[uid].push(label + " (\u20B9" + share + ")");
+    }
+  }
+  return { totals, breakdowns };
+}
+
+function computeUserInsights(userId) {
+  let paidWholeTotal = 0;
+  let receivedFromOthers = 0;
+  let awaitingFromOthers = 0;
+  let currentDebt = 0;
+
+  for (const d of state.debts) {
+    const amt = Number(d.amount) || 0;
+    if (d.payerId === userId) {
+      paidWholeTotal = round2(paidWholeTotal + amt);
+      if (d.status === "settled") {
+        receivedFromOthers = round2(receivedFromOthers + amt);
+      } else {
+        awaitingFromOthers = round2(awaitingFromOthers + amt);
+      }
+    }
+    if (d.debtorId === userId && d.payerId !== userId && d.status !== "settled") {
+      currentDebt = round2(currentDebt + amt);
+    }
+  }
+
+  return {
+    paidWholeTotal,
+    receivedFromOthers,
+    awaitingFromOthers,
+    currentDebt,
+  };
+}
+
+function triggerSubtleSplitNotice(message) {
+  subtleAlertText = message;
+  if (subtleAlertTimer) clearTimeout(subtleAlertTimer);
+  subtleAlertTimer = setTimeout(() => {
+    subtleAlertText = "";
+    render();
+  }, 5000);
+
+  if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
+    try {
+      new Notification("Udhar", { body: message, silent: true });
+    } catch {}
+  }
+}
+
+function createDebts() {
+  const { title, payerId, dueDate, items } = localDraft;
+  const { totals, breakdowns } = computeShares(items);
+  const createdAt = new Date().toISOString().slice(0, 10);
+  let created = 0;
+
+  for (const m of state.members) {
+    if (m.id === payerId) continue;
+    const amt = totals[m.id] || 0;
+    if (amt <= 0) continue;
+    state.debts.unshift({
+      id: "d_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+      title: (title || "").trim() || "Shared Bill",
+      payerId,
+      debtorId: m.id,
+      amount: amt,
+      itemsBreakdown: breakdowns[m.id],
+      dueDate: dueDate || "",
+      createdAt,
+      status: "pending",
+      fixedQrDataUrl: "",
+    });
+    created++;
+  }
+
+  if (!created) {
+    window.alert("Select at least one person on an item with price above \u20B90.");
+    return;
+  }
+
+  triggerSubtleSplitNotice(
+    "Split created: " + ((title || "").trim() || "Shared Bill") + " (" + created + " share" + (created > 1 ? "s" : "") + ")"
+  );
+  localDraft = makeEmptyDraft(state.members);
+  saveUserDraft();
+  state.activeTab = "dues";
+  saveState();
+  render();
+}
+
+function requestCashPayment(debtId) {
+  const d = state.debts.find((x) => x.id === debtId);
+  if (!d) return;
+  d.status = "cash_requested";
+  persistAndSync("Marked as cash payment requested");
+}
+
+function settleDebt(debtId) {
+  const d = state.debts.find((x) => x.id === debtId);
+  if (!d) return;
+  d.status = "settled";
+  persistAndSync("Settled \u20B9" + d.amount);
+}
+
+function deleteDebt(debtId) {
+  state.debts = state.debts.filter((x) => x.id !== debtId);
+  persistAndSync("Deleted entry");
+}
+
+function compressImage(file, maxSize = 260) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        const scale = Math.min(maxSize / img.width, maxSize / img.height, 1);
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL("image/jpeg", 0.78));
+      };
+      img.onerror = reject;
+      img.src = reader.result;
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+function renderAuthContactBlock() {
   return `
-    <div class="shell">
-      <div class="brand-hero">
-        <div class="udhar-emblem" aria-hidden="true">
-          <svg width="34" height="34" viewBox="0 0 36 36" fill="none">
-            <rect x="4" y="4" width="28" height="28" rx="8" stroke="#FFFFFF" stroke-width="2.4"/>
-            <path d="M12 12H24M12 16.5H24M14 12C17.5 12 19.5 14 19.5 16.5C19.5 19 17.5 20.8 14 20.8H13L21.5 26" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-            <circle cx="26.5" cy="25.5" r="3" fill="#A7F3D0"/>
-          </svg>
-        </div>
-        <h1 class="brand-title">
-          Udhar <span class="official-badge">Official</span>
-        </h1>
-        <p class="brand-sub">Split expenses, track group balances &amp; settle dues cleanly</p>
-      </div>
-
-      <div class="card">
-        <div class="tabs">
-          <button class="tab-btn ${authMode === "member" ? "active" : ""}" data-auth-mode="member">Member Sign In</button>
-          <button class="tab-btn ${authMode === "admin" ? "active" : ""}" data-auth-mode="admin">Admin Sign In</button>
-        </div>
-
-        <button id="googleBtn" class="btn btn-google" type="button">
-          <svg width="18" height="18" viewBox="0 0 48 48">
-            <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
-            <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
-            <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
-            <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
-          </svg>
-          Continue with Google
-        </button>
-
-        ${
-          authMode === "member"
-            ? `
-          <div class="divider">or join instantly with @username</div>
-          <label for="memberName">Your Name</label>
-          <input id="memberName" type="text" placeholder="e.g. Vatsal" />
-          <label for="memberHandle">@username Handle</label>
-          <input id="memberHandle" type="text" placeholder="e.g. @vatsal" />
-          <button id="quickJoinBtn" class="btn btn-primary" type="button">Enter Ledger as Member</button>
-        `
-            : `
-          <div class="divider">Admin Verification (${ADMIN_EMAIL})</div>
-          <label for="adminPinInput">${hasSavedPin ? "Enter 4-Digit Admin PIN" : "Create New 4-Digit Admin PIN"}</label>
-          <input id="adminPinInput" type="password" inputmode="numeric" maxlength="4" placeholder="••••" />
-          <button id="adminPinBtn" class="btn btn-primary" type="button">
-            ${session.googleVerified && session.email === ADMIN_EMAIL ? "Unlock Admin Dashboard" : "Verify Google & Unlock Admin"}
-          </button>
-          <p class="muted" style="margin:0.6rem 0 0; text-align:center;">
-            Requires Google sign-in as <strong>${ADMIN_EMAIL}</strong> + 4-digit PIN.
-          </p>
-        `
-        }
-      </div>
-
-      <div class="creator-card">
-        <div class="creator-eyebrow">Built by</div>
-        <div class="creator-name">Vatsal Gavit</div>
-        <div class="creator-chips">
-          <a class="chip-link" href="https://github.com/NONSTOPPEBLE" target="_blank" rel="noopener noreferrer">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56v-2.02c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.59.23 2.76.11 3.05.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
-            <span>GitHub</span>
-            <span class="chip-handle">@NONSTOPPEBLE</span>
-          </a>
-          <a class="chip-link" href="https://instagram.com/vatsal.gavitt" target="_blank" rel="noopener noreferrer">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="20" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1" fill="currentColor"/></svg>
-            <span>Instagram</span>
-            <span class="chip-handle">@vatsal.gavitt</span>
-          </a>
-          <a class="chip-link" href="https://www.linkedin.com/in/vatsal-gavit-787608274" target="_blank" rel="noopener noreferrer">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M19 3A2 2 0 0 1 21 5V19A2 2 0 0 1 19 21H5A2 2 0 0 1 3 19V5A2 2 0 0 1 5 3H19ZM8.34 17.34V10.67H6.12V17.34H8.34ZM7.23 9.76C8.01 9.76 8.5 9.24 8.5 8.59C8.48 7.92 8.01 7.42 7.25 7.42C6.49 7.42 6 7.92 6 8.59C6 9.24 6.47 9.76 7.22 9.76H7.23ZM17.88 17.34V13.57C17.88 11.55 16.8 10.61 15.36 10.61C14.2 10.61 13.68 11.25 13.39 11.7V10.67H11.17C11.2 11.15 11.17 17.34 11.17 17.34H13.39V13.62C13.39 13.42 13.41 13.22 13.47 13.08C13.63 12.68 13.99 12.27 14.6 12.27C15.39 12.27 15.66 12.87 15.66 13.75V17.34H17.88Z"/></svg>
-            <span>LinkedIn</span>
-            <span class="chip-handle">Vatsal Gavit</span>
-          </a>
-        </div>
+    <div class="auth-contact-block">
+      <div class="dev-credit">Developed by Vatsal Gavit</div>
+      <div class="contact-links">
+        <a href="https://github.com/NONSTOPPEBLE" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://www.linkedin.com/in/vatsal-gavit-787608274" target="_blank" rel="noopener">LinkedIn</a>
+        <a href="https://www.instagram.com/vatsal.gavitt/" target="_blank" rel="noopener">Instagram</a>
+        <a href="mailto:support@udhar.app">Email Support</a>
       </div>
     </div>
   `;
 }
 
-function renderDashboard() {
-  const balances = computeBalances(room.members, room.expenses, room.settlements);
-  const transfers = simplifyDebts(room.members, room.expenses, room.settlements);
-  const memberMap = Object.fromEntries(room.members.map((m) => [m.id, m]));
+function renderAuthScreen() {
+  const s = state.session;
 
-  let tabHtml = "";
+  if (s.stage === "otp") {
+    return `
+      <div class="auth-flow">
+        <div class="auth-panel">
+          <div class="auth-title">Verify Email OTP</div>
+          <div class="auth-subtitle">Enter the 6-digit verification code sent to <b>${s.pendingEmail}</b>.</div>
 
-  if (activeTab === "split") {
-    tabHtml = `
-      <div class="card">
-        <h3 style="margin:0 0 0.8rem;">Add New Expense</h3>
-        ${
-          room.members.length === 0
-            ? `<p class="muted">Add at least one member in the <strong>Members</strong> tab first.</p>`
-            : `
-          <label for="expTitle">Expense Description</label>
-          <input id="expTitle" type="text" placeholder="e.g. Hostel Dinner, Chai, Auto" />
-
-          <label for="expAmount">Total Amount (₹)</label>
-          <input id="expAmount" type="number" step="0.01" min="1" placeholder="e.g. 240" />
-
-          <label for="expPayer">Paid By</label>
-          <select id="expPayer">
-            ${room.members
-              .map((m) => `<option value="${m.id}">${escapeHtml(m.name)} (${escapeHtml(m.handle)})</option>`)
-              .join("")}
-          </select>
-
-          <label>Split Equally Among</label>
-          <div class="check-grid">
-            ${room.members
-              .map(
-                (m) => `
-              <label class="check-item">
-                <input type="checkbox" name="splitMember" value="${m.id}" checked />
-                <span>${escapeHtml(m.name)}</span>
-              </label>
-            `
-              )
-              .join("")}
+          <div class="field-group">
+            <label for="otpInput">6-Digit OTP</label>
+            <input id="otpInput" type="text" inputmode="numeric" maxlength="6" placeholder="000000" style="letter-spacing:0.18em; font-weight:700;" />
           </div>
 
-          <button id="addExpenseBtn" class="btn btn-primary" type="button">Save Expense Split</button>
-        `
-        }
-      </div>
+          <button type="button" class="btn btn-primary" id="verifyOtpBtn">Verify & Continue</button>
 
-      <div class="card">
-        <h3 style="margin:0 0 0.6rem;">Recent Expenses (${room.expenses.length})</h3>
-        ${
-          room.expenses.length === 0
-            ? `<p class="muted">No expenses logged yet.</p>`
-            : room.expenses
-                .slice()
-                .reverse()
-                .map((e) => {
-                  const payer = memberMap[e.payerId];
-                  return `
-                  <div class="row">
-                    <div>
-                      <strong>${escapeHtml(e.title)}</strong>
-                      <div class="muted">Paid by ${escapeHtml(payer?.name || "Unknown")} • ${Object.keys(e.splits || {}).length} split</div>
-                    </div>
-                    <div style="text-align:right;">
-                      <div class="pos">${formatINR(e.amount)}</div>
-                      ${
-                        session.role === "admin"
-                          ? `<button class="btn btn-danger btn-sm" data-del-exp="${e.id}" style="margin-top:0.25rem;">Delete</button>`
-                          : ""
-                      }
-                    </div>
-                  </div>
-                `;
-                })
-                .join("")
-        }
-      </div>
-    `;
-  } else if (activeTab === "dues") {
-    tabHtml = `
-      <div class="card">
-        <h3 style="margin:0 0 0.6rem;">Simplified Settlements</h3>
-        ${
-          transfers.length === 0
-            ? `<p class="muted">All settled up! Zero pending transfers.</p>`
-            : transfers
-                .map((t) => {
-                  const from = memberMap[t.fromId];
-                  const to = memberMap[t.toId];
-                  return `
-                  <div class="row">
-                    <div>
-                      <strong>${escapeHtml(from?.name || "?")}</strong> pays <strong>${escapeHtml(to?.name || "?")}</strong>
-                      <div class="muted">${escapeHtml(from?.handle || "")} → ${escapeHtml(to?.handle || "")}</div>
-                    </div>
-                    <div style="text-align:right;">
-                      <div class="neg" style="margin-bottom:0.3rem;">${formatINR(t.amount)}</div>
-                      <button class="btn btn-primary btn-sm" data-settle-from="${t.fromId}" data-settle-to="${t.toId}" data-settle-amt="${t.amount}">
-                        Mark Paid
-                      </button>
-                    </div>
-                  </div>
-                `;
-                })
-                .join("")
-        }
-      </div>
+          <div class="otp-note">
+            Demo OTP dispatch code: <span class="otp-code-chip">${issuedOtpCode}</span>
+            <button type="button" class="btn btn-ghost btn-sm" id="resendOtpBtn" style="margin-left:8px;">Resend OTP</button>
+          </div>
 
-      <div class="card">
-        <h3 style="margin:0 0 0.6rem;">Net Member Balances</h3>
-        ${
-          room.members.length === 0
-            ? `<p class="muted">No members yet.</p>`
-            : room.members
-                .map((m) => {
-                  const bal = balances[m.id] || 0;
-                  const cls = bal > 0.01 ? "pos" : bal < -0.01 ? "neg" : "muted";
-                  const label = bal > 0.01 ? `Gets ${formatINR(bal)}` : bal < -0.01 ? `Owes ${formatINR(-bal)}` : "Settled";
-                  return `
-                  <div class="row">
-                    <div>
-                      <strong>${escapeHtml(m.name)}</strong>
-                      <div class="muted">${escapeHtml(m.handle)}</div>
-                    </div>
-                    <div class="${cls}">${label}</div>
-                  </div>
-                `;
-                })
-                .join("")
-        }
-      </div>
-    `;
-  } else if (activeTab === "members") {
-    tabHtml = `
-      <div class="card">
-        <h3 style="margin:0 0 0.8rem;">Add Group Member</h3>
-        <label for="newMemberName">Display Name</label>
-        <input id="newMemberName" type="text" placeholder="e.g. Sandhya" />
-        <label for="newMemberHandle">@username Handle</label>
-        <input id="newMemberHandle" type="text" placeholder="e.g. @sandhya" />
-        <button id="addMemberBtn" class="btn btn-primary" type="button">Add Member</button>
-      </div>
+          <div style="margin-top:12px;">
+            <button type="button" class="btn btn-ghost btn-sm" id="backToLoginBtn">Use Different Email</button>
+          </div>
 
-      <div class="card">
-        <h3 style="margin:0 0 0.6rem;">Members (${room.members.length})</h3>
-        ${
-          room.members.length === 0
-            ? `<p class="muted">No members added yet.</p>`
-            : room.members
-                .map(
-                  (m) => `
-              <div class="row">
-                <div>
-                  <strong>${escapeHtml(m.name)}</strong>
-                  <div class="muted">${escapeHtml(m.handle)} ${m.email ? "• " + escapeHtml(m.email) : ""}</div>
-                </div>
-                ${
-                  session.role === "admin"
-                    ? `<button class="btn btn-danger btn-sm" data-del-member="${m.id}">Remove</button>`
-                    : `<span class="pill">Active</span>`
-                }
-              </div>
-            `
-                )
-                .join("")
-        }
-      </div>
-    `;
-  } else {
-    tabHtml = `
-      <div class="card">
-        <h3 style="margin:0 0 0.6rem;">Room &amp; Security</h3>
-        <p class="muted">Signed in as <strong>${escapeHtml(session.name || session.handle)}</strong> (${session.role.toUpperCase()})</p>
-        <label for="roomIdInput">Shared Room ID</label>
-        <input id="roomIdInput" type="text" value="${escapeHtml(room.roomId)}" />
-        <button id="switchRoomBtn" class="btn btn-ghost" type="button" style="margin-bottom:0.65rem;">Switch / Sync Room</button>
-        ${
-          session.role === "admin"
-            ? `<button id="resetRoomBtn" class="btn btn-danger" type="button" style="margin-bottom:0.65rem;">Reset All Room Expenses &amp; Settlements</button>`
-            : ""
-        }
-        <button id="logoutBtn" class="btn btn-ghost" type="button">Sign Out</button>
+          ${renderAuthContactBlock()}
+        </div>
       </div>
     `;
   }
 
-  return `
-    <div class="shell">
-      <div class="topbar">
-        <div>
-          <strong style="font-size:1.15rem;">Udhar Ledger</strong>
-          <div class="muted">${escapeHtml(room.roomId)} • ${escapeHtml(syncStatus)}</div>
+  if (s.stage === "invite") {
+    return `
+      <div class="auth-flow">
+        <div class="auth-panel">
+          <div class="auth-title">Group Invite Code</div>
+          <div class="auth-subtitle">Verified <b>${s.pendingEmail}</b>. Enter the invite code provided by the Admin.</div>
+
+          <div class="field-group">
+            <label for="inviteCodeInput">Admin Invite Code</label>
+            <input id="inviteCodeInput" type="text" maxlength="10" placeholder="Enter 6-character code" style="text-transform:uppercase; letter-spacing:0.12em; font-weight:700;" />
+          </div>
+
+          <button type="button" class="btn btn-primary" id="submitInviteBtn">Join Group</button>
+
+          <div style="margin-top:12px;">
+            <button type="button" class="btn btn-ghost btn-sm" id="backToLoginBtn">Cancel</button>
+          </div>
+
+          ${renderAuthContactBlock()}
         </div>
-        <span class="pill">${session.role === "admin" ? "ADMIN" : escapeHtml(session.handle || "MEMBER")}</span>
       </div>
+    `;
+  }
 
-      <div class="tabs four">
-        <button class="tab-btn ${activeTab === "split" ? "active" : ""}" data-tab="split">Split</button>
-        <button class="tab-btn ${activeTab === "dues" ? "active" : ""}" data-tab="dues">Dues</button>
-        <button class="tab-btn ${activeTab === "members" ? "active" : ""}" data-tab="members">Members</button>
-        <button class="tab-btn ${activeTab === "settings" ? "active" : ""}" data-tab="settings">Settings</button>
+  if (s.stage === "username") {
+    return `
+      <div class="auth-flow">
+        <div class="auth-panel">
+          <div class="auth-title">Create Your @userId</div>
+          <div class="auth-subtitle">Choose a unique username so no two accounts collide.</div>
+
+          <div class="field-group">
+            <label for="setupNameInput">Full Name</label>
+            <input id="setupNameInput" type="text" value="${s.pendingName || ""}" placeholder="Your name" />
+          </div>
+
+          <div class="field-group">
+            <label for="setupHandleInput">Unique @userId</label>
+            <input id="setupHandleInput" type="text" placeholder="e.g. rohan.patel" style="text-transform:lowercase;" />
+          </div>
+
+          <button type="button" class="btn btn-primary" id="completeAccountBtn">Complete Account Setup</button>
+
+          ${renderAuthContactBlock()}
+        </div>
       </div>
+    `;
+  }
 
-      ${tabHtml}
+  const isAdminTab = s.pendingRole === "admin";
+
+  return `
+    <div class="auth-flow">
+      <div class="auth-panel">
+        <div class="auth-title">Udhar</div>
+        <div class="auth-subtitle">Sign in or create an account with email OTP verification.</div>
+
+        <div class="mode-bar">
+          <button type="button" class="mode-btn ${!isAdminTab ? "active" : ""}" data-role-mode="member">User Sign In / Sign Up</button>
+          <button type="button" class="mode-btn ${isAdminTab ? "active" : ""}" data-role-mode="admin">Admin Sign In</button>
+        </div>
+
+        ${
+          !isAdminTab
+            ? `
+              <div class="field-group">
+                <label for="authEmailInput">Email Address</label>
+                <input id="authEmailInput" type="email" value="${s.pendingEmail || ""}" placeholder="name@example.com" />
+              </div>
+
+              <div class="field-group">
+                <label for="authNameInput">Display Name (for new sign-up)</label>
+                <input id="authNameInput" type="text" value="${s.pendingName || ""}" placeholder="Your name" />
+              </div>
+
+              <button type="button" class="btn btn-primary" id="sendOtpBtn">Send Email OTP</button>
+            `
+            : `
+              <div class="field-group">
+                <label for="adminEmailInput">Admin Email</label>
+                <input id="adminEmailInput" type="email" value="${s.pendingEmail || ""}" placeholder="admin@example.com" />
+              </div>
+
+              <div class="field-group">
+                <label for="adminPinInput">4-Digit Admin PIN</label>
+                <input id="adminPinInput" type="password" inputmode="numeric" maxlength="4" placeholder="1234" />
+              </div>
+
+              <button type="button" class="btn btn-primary" id="adminSignInBtn">Sign In as Admin</button>
+            `
+        }
+
+        ${renderAuthContactBlock()}
+      </div>
     </div>
   `;
-}
-
-function bindEvents() {
-  document.querySelectorAll("[data-auth-mode]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      authMode = btn.getAttribute("data-auth-mode");
-      render();
-    });
-  });
-
-  document.querySelectorAll("[data-tab]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      activeTab = btn.getAttribute("data-tab");
-      render();
-    });
-  });
-
-  document.getElementById("googleBtn")?.addEventListener("click", async () => {
-    const btn = document.getElementById("googleBtn");
-    if (btn) {
-      btn.disabled = true;
-      btn.textContent = "Connecting to Google...";
-    }
-    try {
-      const user = await loginWithGoogle();
-      const email = (user.email || "").toLowerCase();
-      const member = ensureMemberExists({
-        name: user.displayName || email.split("@")[0],
-        email,
-      });
-
-      if (authMode === "admin" && email === ADMIN_EMAIL) {
-        session = {
-          loggedIn: false,
-          role: "admin",
-          email,
-          name: member.name,
-          handle: member.handle,
-          googleVerified: true,
-        };
-        persistLocal();
-        render();
-        return;
-      }
-
-      session = {
-        loggedIn: true,
-        role: "member",
-        email,
-        name: member.name,
-        handle: member.handle,
-        googleVerified: true,
-      };
-      await syncToCloud();
-      attachRoomSync();
-      render();
-    } catch (err) {
-      if (err?.code !== "auth/popup-closed-by-user") {
-        window.alert(`Google Sign-In error (${err?.code || "error"}): ${err?.message || "Try again."}`);
-      }
-      render();
-    }
-  });
-
-  document.getElementById("quickJoinBtn")?.addEventListener("click", async () => {
-    const name = document.getElementById("memberName")?.value.trim();
-    const rawHandle = document.getElementById("memberHandle")?.value.trim();
-    const handle = slugHandle(rawHandle || name);
-    if (!handle) {
-      window.alert("Enter your name or @username handle.");
-      return;
-    }
-    const member = ensureMemberExists({ name: name || handle.replace("@", ""), handle });
-    session = {
-      loggedIn: true,
-      role: "member",
-      email: member.email || "",
-      name: member.name,
-      handle: member.handle,
-      googleVerified: false,
-    };
-    await syncToCloud();
-    attachRoomSync();
-    render();
-  });
-
-  document.getElementById("adminPinBtn")?.addEventListener("click", async () => {
-    const pin = (document.getElementById("adminPinInput")?.value || "").trim();
-    if (!/^\d{4}$/.test(pin)) {
-      window.alert("Enter a valid 4-digit numeric PIN.");
-      return;
-    }
-    if (!session.googleVerified || session.email !== ADMIN_EMAIL) {
-      window.alert(`Tap "Continue with Google" using ${ADMIN_EMAIL} first.`);
-      return;
-    }
-    const enteredHash = await hashPin(pin);
-    const savedHash = localStorage.getItem(PIN_HASH_KEY);
-    if (!savedHash) {
-      localStorage.setItem(PIN_HASH_KEY, enteredHash);
-    } else if (savedHash !== enteredHash) {
-      window.alert("Incorrect 4-digit Admin PIN.");
-      return;
-    }
-    const member = ensureMemberExists({ name: session.name || "Vatsal Gavit", email: ADMIN_EMAIL });
-    session = {
-      ...session,
-      loggedIn: true,
-      role: "admin",
-      name: member.name,
-      handle: member.handle,
-    };
-    await syncToCloud();
-    attachRoomSync();
-    render();
-  });
-
-  document.getElementById("addMemberBtn")?.addEventListener("click", async () => {
-    const name = document.getElementById("newMemberName")?.value.trim();
-    const handle = slugHandle(document.getElementById("newMemberHandle")?.value.trim() || name);
-    if (!name || !handle) {
-      window.alert("Enter both display name and @username.");
-      return;
-    }
-    ensureMemberExists({ name, handle });
-    await syncToCloud();
-    render();
-  });
-
-  document.querySelectorAll("[data-del-member]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const id = btn.getAttribute("data-del-member");
-      room.members = room.members.filter((m) => m.id !== id);
-      await syncToCloud();
-      render();
-    });
-  });
-
-  document.getElementById("addExpenseBtn")?.addEventListener("click", async () => {
-    const title = document.getElementById("expTitle")?.value.trim();
-    const amount = parseFloat(document.getElementById("expAmount")?.value || "0");
-    const payerId = document.getElementById("expPayer")?.value;
-    const selectedIds = Array.from(document.querySelectorAll('input[name="splitMember"]:checked')).map(
-      (el) => el.value
-    );
-
-    if (!title || !(amount > 0) || !payerId || selectedIds.length === 0) {
-      window.alert("Fill in description, positive amount, payer, and at least one split member.");
-      return;
-    }
-
-    const perHead = Math.round((amount / selectedIds.length) * 100) / 100;
-    const splits = {};
-    let allocated = 0;
-    selectedIds.forEach((id, idx) => {
-      if (idx === selectedIds.length - 1) {
-        splits[id] = Math.round((amount - allocated) * 100) / 100;
-      } else {
-        splits[id] = perHead;
-        allocated += perHead;
-      }
-    });
-
-    room.expenses.push({
-      id: "e_" + Date.now().toString(36),
-      title,
-      amount,
-      payerId,
-      splits,
-      createdAt: Date.now(),
-    });
-
-    await syncToCloud();
-    render();
-  });
-
-  document.querySelectorAll("[data-del-exp]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const id = btn.getAttribute("data-del-exp");
-      room.expenses = room.expenses.filter((e) => e.id !== id);
-      await syncToCloud();
-      render();
-    });
-  });
-
-  document.querySelectorAll("[data-settle-from]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const fromId = btn.getAttribute("data-settle-from");
-      const toId = btn.getAttribute("data-settle-to");
-      const amount = parseFloat(btn.getAttribute("data-settle-amt") || "0");
-      if (!(amount > 0)) return;
-      room.settlements.push({
-        id: "s_" + Date.now().toString(36),
-        fromId,
-        toId,
-        amount,
-        createdAt: Date.now(),
-      });
-      await syncToCloud();
-      render();
-    });
-  });
-
-  document.getElementById("switchRoomBtn")?.addEventListener("click", async () => {
-    const nextRoom = (document.getElementById("roomIdInput")?.value || "").trim();
-    if (!nextRoom) return;
-    room = { roomId: nextRoom, members: [], expenses: [], settlements: [] };
-    const existing = await loadRoomOnce(nextRoom);
-    if (existing) {
-      room = { ...room, ...existing };
-    }
-    persistLocal();
-    attachRoomSync();
-    render();
-  });
-
-  document.getElementById("resetRoomBtn")?.addEventListener("click", async () => {
-    if (!window.confirm("Clear all expenses and settlements in this room?")) return;
-    room.expenses = [];
-    room.settlements = [];
-    await syncToCloud();
-    render();
-  });
-
-  document.getElementById("logoutBtn")?.addEventListener("click", async () => {
-    try {
-      await logoutFirebase();
-    } catch {}
-    session = { loggedIn: false, role: "member", email: "", name: "", handle: "", googleVerified: false };
-    persistLocal();
-    render();
-  });
 }
 
 function render() {
   const root = document.getElementById("app");
-  if (!root) return;
-  root.innerHTML = session.loggedIn ? renderDashboard() : renderLogin();
-  bindEvents();
-}
-
-subscribeAuth((user) => {
-  if (user?.email) {
-    session.googleVerified = true;
-    session.email = user.email.toLowerCase();
+  if (!state.session.loggedIn) {
+    if (!state.session.stage || state.session.stage === "logout") state.session.stage = "auth";
+    root.innerHTML = renderAuthScreen();
+    bindAuthEvents();
+    return;
   }
-});
 
-if (session.loggedIn) {
-  attachRoomSync();
+  const activeUser = state.members.find((m) => m.id === state.session.userId);
+  if (!activeUser) {
+    state.session = { ...defaultState.session, stage: "auth" };
+    menuOpen = false;
+    saveLocalOnly();
+    root.innerHTML = renderAuthScreen();
+    bindAuthEvents();
+    return;
+  }
+
+  const isAdmin = activeUser.role === "admin" && isAdminUnlocked();
+  const visibleDebts = isAdmin
+    ? state.debts
+    : state.debts.filter((d) => d.debtorId === activeUser.id || d.payerId === activeUser.id);
+  const openDebts = visibleDebts.filter((d) => d.status !== "settled");
+  const myOwe = openDebts.filter((d) => d.debtorId === activeUser.id).reduce((sum, d) => sum + d.amount, 0);
+  const owedToMe = openDebts.filter((d) => d.payerId === activeUser.id).reduce((sum, d) => sum + d.amount, 0);
+
+  root.innerHTML = `
+    <header class="app-header">
+      <div class="app-header-inner">
+        <div class="brand-mark" id="homeBrandBtn">
+          <span class="brand-glyph">U</span>
+          <div>
+            <div class="brand-name">Udhar</div>
+            <div class="brand-meta">@${activeUser.userId}</div>
+          </div>
+        </div>
+
+        <nav class="desktop-nav">
+          <button type="button" class="nav-link ${state.activeTab === "split" ? "active" : ""}" data-nav="split">Split</button>
+          <button type="button" class="nav-link ${state.activeTab === "dues" ? "active" : ""}" data-nav="dues">Dues (${openDebts.length})</button>
+          <button type="button" class="nav-link ${state.activeTab === "profile" ? "active" : ""}" data-nav="profile">Profile</button>
+          <button type="button" class="nav-link ${state.activeTab === "settings" ? "active" : ""}" data-nav="settings">Settings</button>
+        </nav>
+
+        <div class="header-controls">
+          <button type="button" class="btn btn-ghost btn-sm" id="headerLogoutBtn">Log Out</button>
+          <button type="button" class="hamburger-btn" id="hamburgerBtn" aria-label="Toggle navigation menu" aria-expanded="${menuOpen}">
+            ${menuOpen ? "\u2715" : "\u2630"}
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div class="drawer-backdrop ${menuOpen ? "open" : ""}" id="drawerBackdrop"></div>
+    <aside class="nav-drawer ${menuOpen ? "open" : ""}" id="navDrawer" aria-label="Menu">
+      <div class="drawer-head">
+        <div class="profile-row" style="border:none; padding:0; margin:0; gap:10px;">
+          ${renderAvatar(activeUser)}
+          <div>
+            <div style="font-weight:700;">${activeUser.name}</div>
+            <div style="font-size:0.78rem; color:var(--text-muted);">@${activeUser.userId}</div>
+          </div>
+        </div>
+        <button type="button" class="hamburger-btn" id="closeDrawerBtn" aria-label="Close menu">\u2715</button>
+      </div>
+      <button type="button" class="drawer-link ${state.activeTab === "split" ? "active" : ""}" data-nav="split"><span>Split Bill</span><span>\u2192</span></button>
+      <button type="button" class="drawer-link ${state.activeTab === "dues" ? "active" : ""}" data-nav="dues"><span>Dues & Settlements</span><span>${openDebts.length}</span></button>
+      <button type="button" class="drawer-link ${state.activeTab === "profile" ? "active" : ""}" data-nav="profile"><span>Profile & UPI</span><span>\u2192</span></button>
+      <button type="button" class="drawer-link ${state.activeTab === "settings" ? "active" : ""}" data-nav="settings"><span>Settings</span><span>\u2192</span></button>
+      <div style="margin-top:auto; padding-top:14px; border-top:1px solid var(--border);">
+        <button type="button" class="btn btn-ghost" style="width:100%; justify-content:flex-start;" id="signOutBtn">Log Out</button>
+      </div>
+    </aside>
+
+    <main class="flow-wrap">
+      ${subtleAlertText ? '<div class="subtle-notice"><span>' + subtleAlertText + '</span><button type="button" class="btn btn-ghost btn-sm" id="dismissNoticeBtn">\u2715</button></div>' : ""}
+
+      <div class="summary-strip">
+        <div class="stat-item">
+          <div class="stat-label">You Owe</div>
+          <div class="stat-value owe">\u20B9${round2(myOwe)}</div>
+        </div>
+        <div class="stat-item" style="text-align:right;">
+          <div class="stat-label">Owed to You</div>
+          <div class="stat-value get">\u20B9${round2(owedToMe)}</div>
+        </div>
+      </div>
+
+      ${state.activeTab === "split" ? renderSplitTab() : ""}
+      ${state.activeTab === "dues" ? renderDuesTab(activeUser.id, isAdmin) : ""}
+      ${state.activeTab === "profile" ? renderProfileTab(activeUser) : ""}
+      ${state.activeTab === "settings" ? renderSettingsTab(activeUser, isAdmin) : ""}
+    </main>
+  `;
+
+  bindMainEvents(activeUser, isAdmin);
+  hydrateQrs();
+  if (!presenceTimer) {
+    touchPresence();
+    presenceTimer = setInterval(() => {
+      if (document.visibilityState === "visible" && state.session.loggedIn) touchPresence();
+    }, 20000);
+  }
 }
+
+function renderSplitTab() {
+  if (!state.members.some((m) => m.id === localDraft.payerId)) {
+    localDraft.payerId = state.session.userId || state.members[0].id;
+  }
+  const { totals } = computeShares(localDraft.items);
+  const grandTotal = localDraft.items.reduce(
+    (sum, it) => sum + round2((Number(it.qty) || 1) * (Number(it.price) || 0)),
+    0
+  );
+
+  const presets = ["Chai & Snacks", "Dinner", "Travel", "Groceries"];
+  const segColors = ["#ec4899", "#10b981", "#38bdf8", "#f59e0b", "#a78bfa", "#fb7185"];
+
+  return `
+    <div>
+      <div class="section-bar">
+        <h2>Quick Split</h2>
+        <span style="color:var(--text-primary); font-weight:700;">\u20B9${round2(grandTotal)}</span>
+      </div>
+
+      <div class="preset-row">
+        ${presets.map((p) => '<button type="button" class="preset-pill ' + (localDraft.title === p ? "active" : "") + '" data-preset-title="' + p + '">' + p + "</button>").join("")}
+      </div>
+
+      <div class="grid-2" style="margin-bottom:8px;">
+        <div class="field-group">
+          <label for="billTitle">Bill Title</label>
+          <input id="billTitle" type="text" value="${localDraft.title || ""}" placeholder="What was this for?" />
+        </div>
+        <div class="field-group">
+          <label for="billPayer">Paid By</label>
+          <select id="billPayer">
+            ${state.members.map((m) => '<option value="' + m.id + '" ' + (m.id === localDraft.payerId ? "selected" : "") + '>' + m.name + "</option>").join("")}
+          </select>
+        </div>
+      </div>
+
+      <div class="field-group" style="max-width:210px;">
+        <label for="billDue">Due Date</label>
+        <input id="billDue" type="date" value="${localDraft.dueDate || ""}" />
+      </div>
+
+      ${localDraft.items
+        .map((item, idx) => {
+          const lineTotal = round2((Number(item.qty) || 1) * (Number(item.price) || 0));
+          const perHead = item.participants.length ? round2(lineTotal / item.participants.length) : 0;
+          const allPicked = item.participants.length === state.members.length;
+          const showQty = Boolean(item.showQty) || Number(item.qty) > 1;
+
+          return `
+            <div class="line-block">
+              <div style="display:grid; grid-template-columns: ${showQty ? "1.4fr 0.6fr 0.9fr" : "1.6fr 1fr"}; gap:8px; align-items:end;">
+                <div class="field-group" style="margin-bottom:6px;">
+                  <label>Item #${idx + 1}</label>
+                  <input type="text" data-item-name="${idx}" value="${item.name || ""}" placeholder="e.g. Samosa, Cab" />
+                </div>
+                ${
+                  showQty
+                    ? `
+                      <div class="field-group" style="margin-bottom:6px;">
+                        <label>Qty</label>
+                        <input type="number" min="1" data-item-qty="${idx}" value="${item.qty}" />
+                      </div>
+                    `
+                    : ""
+                }
+                <div class="field-group" style="margin-bottom:6px;">
+                  <label>${showQty ? "Rate (\u20B9)" : "Amount (\u20B9)"}</label>
+                  <input type="number" min="0" step="1" data-item-price="${idx}" value="${item.price}" />
+                </div>
+              </div>
+
+              <div class="chips" style="margin:6px 0;">
+                <button type="button" class="chip ${allPicked ? "selected" : ""}" data-toggle-all="${idx}">Everyone</button>
+                ${state.members
+                  .map((m) => {
+                    const on = item.participants.includes(m.id);
+                    return '<span class="chip ' + (on ? "selected" : "") + '" data-toggle-p="' + idx + ":" + m.id + '">' + m.name + "</span>";
+                  })
+                  .join("")}
+              </div>
+
+              <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.82rem; color:var(--text-secondary);">
+                <span><b>\u20B9${lineTotal}</b> total \u00B7 <b>\u20B9${perHead}</b>/head</span>
+                <div style="display:flex; gap:6px;">
+                  ${!showQty ? '<button type="button" class="btn btn-ghost btn-sm" data-enable-qty="' + idx + '">\u00D7 Qty</button>' : ""}
+                  ${localDraft.items.length > 1 ? '<button type="button" class="btn btn-ghost btn-sm" data-rm-item="' + idx + '">Remove</button>' : ""}
+                </div>
+              </div>
+            </div>
+          `;
+        })
+        .join("")}
+
+      <div class="action-row" style="margin-bottom:16px;">
+        <button type="button" class="btn btn-sm" id="addItemBtn">+ Add Another Item</button>
+      </div>
+
+      <div class="line-block" style="border-top:1px solid var(--border-strong);">
+        <div style="display:flex; justify-content:space-between; font-size:0.84rem; color:var(--text-secondary);">
+          <span>Live Split Distribution</span>
+          <b>\u20B9${round2(grandTotal)}</b>
+        </div>
+
+        <div class="split-bar-track" aria-hidden="true">
+          ${state.members
+            .map((m, i) => {
+              const share = totals[m.id] || 0;
+              const pct = grandTotal > 0 ? (share / grandTotal) * 100 : 0;
+              return pct > 0
+                ? '<div class="split-bar-seg" style="width:' + pct + '%; background:' + segColors[i % segColors.length] + ';"></div>'
+                : "";
+            })
+            .join("")}
+        </div>
+
+        ${state.members
+          .map((m, i) => {
+            const share = totals[m.id] || 0;
+            const dot =
+              '<span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:' +
+              segColors[i % segColors.length] +
+              '; margin-right:6px;"></span>';
+            return (
+              '<div style="display:flex; justify-content:space-between; font-size:0.86rem; color:var(--text-secondary); padding:3px 0;"><span>' +
+              dot +
+              m.name +
+              (m.id === localDraft.payerId ? " (paid)" : "") +
+              "</span><b>\u20B9" +
+              share +
+              "</b></div>"
+            );
+          })
+          .join("")}
+      </div>
+
+      <button type="button" class="btn btn-primary" id="saveSplitBtn">Create & Share Split</button>
+    </div>
+  `;
+}
+
+function renderDuesTab(currentUserId, isAdmin) {
+  const debtsToShow = isAdmin
+    ? state.debts
+    : state.debts.filter((d) => d.debtorId === currentUserId || d.payerId === currentUserId);
+
+  if (!debtsToShow.length) {
+    return '<div class="line-block" style="color:var(--text-muted);">No dues involving you right now.</div>';
+  }
+
+  const totalVisible = round2(debtsToShow.reduce((s, d) => s + (Number(d.amount) || 0), 0));
+  const settledVisible = round2(
+    debtsToShow.filter((d) => d.status === "settled").reduce((s, d) => s + (Number(d.amount) || 0), 0)
+  );
+  const clearedPct = totalVisible > 0 ? Math.round((settledVisible / totalVisible) * 100) : 0;
+
+  return `
+    <div>
+      <div class="section-bar">
+        <h2>${isAdmin ? "All Group Balances" : "Your Balances & Settlements"}</h2>
+        <span>${clearedPct}% cleared (\u20B9${settledVisible} / \u20B9${totalVisible})</span>
+      </div>
+      <div class="split-bar-track" style="margin-bottom:16px;">
+        <div class="split-bar-seg" style="width:${clearedPct}%; background:var(--ok);"></div>
+      </div>
+      ${debtsToShow
+        .map((d) => {
+          const isPayer = d.payerId === currentUserId;
+          const isDebtor = d.debtorId === currentUserId && d.payerId !== currentUserId;
+          const canSettle = isPayer || isAdmin;
+          const upiUri = isDebtor ? buildUpiLink(d) : "";
+          const upiId = isDebtor ? getMemberUpi(d.payerId) : "";
+          const statusText =
+            d.status === "settled"
+              ? "Settled"
+              : d.status === "cash_requested"
+              ? "Cash Requested"
+              : "Pending";
+
+          const lineClass =
+            d.status === "settled"
+              ? "debt-line"
+              : d.debtorId === currentUserId
+              ? "debt-line open-owe"
+              : d.payerId === currentUserId
+              ? "debt-line open-get"
+              : "debt-line open-other";
+
+          return `
+            <div class="${lineClass}">
+              <div class="debt-top">
+                <div>
+                  <div style="font-weight:700;">${getMemberName(d.debtorId)} \u2192 ${getMemberName(d.payerId)}</div>
+                  <div style="font-size:0.8rem; color:var(--text-muted);">${d.title}${d.dueDate ? " \u00B7 Due " + d.dueDate : ""}</div>
+                </div>
+                <div>
+                  <div class="debt-amount">\u20B9${d.amount}</div>
+                  <span class="badge ${d.status}">${statusText}</span>
+                </div>
+              </div>
+
+              <div style="font-size:0.8rem; color:var(--text-secondary); margin-top:6px;">
+                ${(d.itemsBreakdown || []).join(" \u00B7 ")}
+              </div>
+
+              ${
+                isDebtor && d.status !== "settled" && (upiUri || d.fixedQrDataUrl)
+                  ? `
+                    <div class="action-row">
+                      ${upiUri ? '<a href="' + upiUri + '" class="btn btn-primary btn-sm">Pay \u20B9' + d.amount + ' using QR / UPI</a>' : ""}
+                      ${upiId ? '<button type="button" class="btn btn-ghost btn-sm" data-copy-upi="' + upiId + '">Copy UPI ID</button>' : ""}
+                    </div>
+                    <div class="qr-line">
+                      ${
+                        d.fixedQrDataUrl
+                          ? '<img src="' + d.fixedQrDataUrl + '" alt="Payment QR" />'
+                          : '<img data-qr-img="' + d.id + '" alt="Auto UPI QR" />'
+                      }
+                      <div style="font-size:0.8rem; color:var(--text-secondary);">
+                        Scan or tap pay link for exact <b>\u20B9${d.amount}</b> to <b>${getMemberName(d.payerId)}</b>${upiId ? " (<code>" + upiId + "</code>)" : ""}.
+                      </div>
+                    </div>
+                  `
+                  : ""
+              }
+
+              ${
+                isPayer && d.status !== "settled"
+                  ? `
+                    <div style="font-size:0.8rem; color:var(--text-secondary); margin-top:8px;">
+                      <b>${getMemberName(d.debtorId)}</b> owes you <b>\u20B9${d.amount}</b>${getMemberUpi(currentUserId) ? " \u00B7 Your UPI: <code>" + getMemberUpi(currentUserId) + "</code>" : " \u00B7 Set your UPI ID in Profile or Settings for instant QR pay"}.
+                    </div>
+                  `
+                  : ""
+              }
+
+              <div class="action-row">
+                ${isDebtor && d.status === "pending" ? '<button type="button" class="btn btn-sm" data-req-cash="' + d.id + '">Pay in Cash</button>' : ""}
+                ${canSettle && d.status !== "settled" ? '<button type="button" class="btn btn-ok btn-sm" data-settle-debt="' + d.id + '">Mark Settled</button>' : ""}
+                ${isPayer && d.status !== "settled" ? '<label class="btn btn-ghost btn-sm" style="cursor:pointer;">Upload QR<input type="file" accept="image/*" data-upload-qr="' + d.id + '" hidden /></label>' : ""}
+                ${isAdmin ? '<button type="button" class="btn btn-ghost btn-sm" data-del-debt="' + d.id + '">Delete</button>' : ""}
+              </div>
+            </div>
+          `;
+        })
+        .join("")}
+    </div>
+  `;
+}
+
+function renderProfileGraphs(userId) {
+  const stats = computeUserInsights(userId);
+  const maxVal = Math.max(stats.paidWholeTotal, stats.receivedFromOthers, stats.currentDebt, 1);
+  const wPaid = Math.round((stats.paidWholeTotal / maxVal) * 100);
+  const wRecv = Math.round((stats.receivedFromOthers / maxVal) * 100);
+  const wDebt = Math.round((stats.currentDebt / maxVal) * 100);
+
+  const history = state.debts.filter((d) => d.payerId === userId || d.debtorId === userId).slice(0, 12);
+
+  return `
+    <div class="line-block" style="margin-top:18px;">
+      <div class="section-bar" style="margin-top:0;">
+        <h2>Activity & Settlement Graph</h2>
+        <span>Your history</span>
+      </div>
+
+      <div class="summary-strip" style="margin-bottom:14px;">
+        <div class="stat-item">
+          <div class="stat-label">Paid Whole Bills</div>
+          <div class="stat-value">\u20B9${stats.paidWholeTotal}</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-label">Sent to You</div>
+          <div class="stat-value get">\u20B9${stats.receivedFromOthers}</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-label">Your Debt</div>
+          <div class="stat-value owe">\u20B9${stats.currentDebt}</div>
+        </div>
+      </div>
+
+      <svg viewBox="0 0 360 108" width="100%" role="img" aria-label="Activity comparison bars" style="display:block; overflow:visible; margin-bottom:18px;">
+        <text x="0" y="16" fill="#cbd5e1" font-size="12" font-weight="600">Paid Whole Bills (\u20B9${stats.paidWholeTotal})</text>
+        <rect x="0" y="22" width="360" height="8" rx="4" fill="#1b222c" />
+        <rect x="0" y="22" width="${Math.max(wPaid * 3.6, stats.paidWholeTotal > 0 ? 10 : 0)}" height="8" rx="4" fill="#f1f5f9" />
+
+        <text x="0" y="52" fill="#cbd5e1" font-size="12" font-weight="600">Received From Others (\u20B9${stats.receivedFromOthers} settled \u00B7 \u20B9${stats.awaitingFromOthers} open)</text>
+        <rect x="0" y="58" width="360" height="8" rx="4" fill="#1b222c" />
+        <rect x="0" y="58" width="${Math.max(wRecv * 3.6, stats.receivedFromOthers > 0 ? 10 : 0)}" height="8" rx="4" fill="#10b981" />
+
+        <text x="0" y="88" fill="#cbd5e1" font-size="12" font-weight="600">Your Active Debt (\u20B9${stats.currentDebt})</text>
+        <rect x="0" y="94" width="360" height="8" rx="4" fill="#1b222c" />
+        <rect x="0" y="94" width="${Math.max(wDebt * 3.6, stats.currentDebt > 0 ? 10 : 0)}" height="8" rx="4" fill="#ec4899" />
+      </svg>
+
+      <div class="section-bar" style="margin-top:8px;">
+        <h2>Transaction History</h2>
+        <span>${history.length} recent</span>
+      </div>
+
+      ${
+        history.length
+          ? history
+              .map((h) => {
+                const incoming = h.payerId === userId;
+                const peer = incoming ? getMemberName(h.debtorId) : getMemberName(h.payerId);
+                return `
+                  <div class="history-item">
+                    <div>
+                      <div style="font-weight:600;">${h.title}</div>
+                      <div style="font-size:0.76rem; color:var(--text-muted);">
+                        ${incoming ? "From " + peer : "To " + peer} \u00B7 ${h.createdAt || "Recent"}
+                      </div>
+                    </div>
+                    <div style="text-align:right;">
+                      <div style="font-weight:700; color:${incoming ? "var(--ok)" : "var(--accent)"};">
+                        ${incoming ? "+" : "-"}\u20B9${h.amount}
+                      </div>
+                      <div style="font-size:0.72rem; color:var(--text-muted);">${h.status === "settled" ? "Settled" : "Open"}</div>
+                    </div>
+                  </div>
+                `;
+              })
+              .join("")
+          : '<div style="font-size:0.84rem; color:var(--text-muted);">No split history yet.</div>'
+      }
+    </div>
+  `;
+}
+
+function renderProfileTab(user) {
+  const hasPhoto = Boolean(resolveAvatarSource(user));
+  return `
+    <div class="line-block">
+      <div class="profile-row">
+        ${renderAvatar(user)}
+        <div>
+          <div style="font-size:1.1rem; font-weight:700;">${user.name}</div>
+          <div style="font-size:0.84rem; color:var(--accent); font-weight:600;">@${user.userId}</div>
+          <div style="font-size:0.78rem; color:var(--text-muted);">${user.email || "Local Member Account"}</div>
+          <div style="font-size:0.78rem; color:var(--text-secondary); margin-top:2px;">UPI: <b>${user.upiId || "Not set"}</b></div>
+        </div>
+      </div>
+
+      <div class="field-group">
+        <label>Profile Photo (PFP)</label>
+        <div class="action-row" style="margin-top:0;">
+          <label class="btn btn-sm" style="cursor:pointer;">
+            Choose Photo
+            <input type="file" accept="image/*" id="profileAvatarInput" hidden />
+          </label>
+          ${hasPhoto ? '<button type="button" class="btn btn-ghost btn-sm" id="clearAvatarBtn">Remove Photo</button>' : ""}
+        </div>
+      </div>
+
+      <div class="field-group">
+        <label for="profileNameInput">Display Name</label>
+        <input id="profileNameInput" type="text" value="${user.name}" />
+      </div>
+
+      <div class="field-group">
+        <label for="profileUserIdInput">Unique @userId</label>
+        <input id="profileUserIdInput" type="text" value="${user.userId}" style="text-transform:lowercase;" />
+      </div>
+
+      <div class="field-group">
+        <label for="profileUpiInput">UPI ID (for receiving payments)</label>
+        <input id="profileUpiInput" type="text" value="${user.upiId || ""}" placeholder="username@bank" />
+      </div>
+
+      <button type="button" class="btn btn-primary" id="saveProfileBtn">Save Profile</button>
+    </div>
+    ${renderProfileGraphs(user.id)}
+  `;
+}
+
+function renderSettingsTab(activeUser, isAdmin) {
+  const savedCfg = getSavedFirebaseConfig();
+  return `
+    <div>
+      <div class="section-bar">
+        <h2>Your Payment & UPI Settings</h2>
+        <span>@${activeUser.userId}</span>
+      </div>
+      <div class="line-block">
+        <div class="field-group">
+          <label for="settingsUpiInput">Your UPI ID (used for payment links & QR)</label>
+          <input id="settingsUpiInput" type="text" value="${activeUser.upiId || ""}" placeholder="yourname@okaxis" />
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" id="saveSettingsUpiBtn" style="width:auto;">Save UPI ID</button>
+      </div>
+
+      <div class="section-bar">
+        <h2>Group Members</h2>
+        <span>${state.members.length} active</span>
+      </div>
+
+      <div class="line-block">
+        <div class="chips">
+          ${state.members
+            .map(
+              (m) =>
+                '<span class="chip ' +
+                (m.id === activeUser.id ? "selected" : "") +
+                '">' +
+                m.name +
+                " (@" +
+                m.userId +
+                ") \u00B7 " +
+                presenceText(m) +
+                (isAdmin && m.id !== activeUser.id
+                  ? '<button type="button" class="btn-ghost" style="border:none; color:inherit; padding:0 2px; cursor:pointer;" data-rm-member="' +
+                    m.id +
+                    '">\u00D7</button>'
+                  : "") +
+                "</span>"
+            )
+            .join("")}
+        </div>
+
+        ${
+          isAdmin
+            ? `
+              <div class="grid-2" style="margin-top:12px;">
+                <input id="newMemberName" type="text" placeholder="Member name" />
+                <button type="button" class="btn" id="addMemberBtn">Add Member</button>
+              </div>
+            `
+            : ""
+        }
+      </div>
+
+      ${!isAdmin ? '<div class="line-block"><button type="button" class="btn btn-primary" id="unlockAdminBtn">Verify PIN</button></div>' : ""}
+
+      ${
+        isAdmin
+          ? `
+            <div class="section-bar">
+              <h2>Invite Codes</h2>
+              <span>${state.inviteCodes.length} available</span>
+            </div>
+            <div class="line-block">
+              <button type="button" class="btn btn-primary btn-sm" id="genInviteBtn" style="width:auto;">Generate Random Code</button>
+              <div class="chips" style="margin-top:10px;">
+                ${state.inviteCodes
+                  .map(
+                    (c) =>
+                      '<span class="chip" style="font-family:monospace;">' +
+                      c.code +
+                      '<button type="button" class="btn-ghost" style="border:none; padding:0 4px; cursor:pointer;" data-copy-inv="' +
+                      c.code +
+                      '">Copy</button><button type="button" class="btn-ghost" style="border:none; padding:0 2px; cursor:pointer;" data-del-inv="' +
+                      c.code +
+                      '">\u00D7</button></span>'
+                  )
+                  .join("")}
+              </div>
+            </div>
+
+            <div class="section-bar">
+              <h2>Admin Security & Room Sync</h2>
+              <span>${syncMode === "cloud" ? "Synced" : "Local"}</span>
+            </div>
+            <div class="line-block">
+              <div class="action-row" style="margin-top:0; margin-bottom:12px;">
+                <button type="button" class="btn btn-sm" id="changePinBtn">Change PIN</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="lockPinBtn">Lock Admin</button>
+              </div>
+              <div class="field-group">
+                <label for="syncRoomInput">Room ID</label>
+                <input id="syncRoomInput" type="text" value="${state.groupCode || "hostel-circle"}" />
+              </div>
+              <div class="grid-2">
+                <div class="field-group">
+                  <label for="syncApiKeyInput">API Key</label>
+                  <input id="syncApiKeyInput" type="text" value="${savedCfg?.apiKey || ""}" />
+                </div>
+                <div class="field-group">
+                  <label for="syncProjectIdInput">Project ID</label>
+                  <input id="syncProjectIdInput" type="text" value="${savedCfg?.projectId || ""}" />
+                </div>
+              </div>
+              <div class="action-row">
+                <button type="button" class="btn btn-sm" id="saveSyncBtn">Save Sync</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="exportJsonBtn">Export JSON</button>
+              </div>
+            </div>
+          `
+          : ""
+      }
+    </div>
+  `;
+}
+
+function bindAuthEvents() {
+  document.querySelectorAll("[data-role-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.session.pendingRole = btn.dataset.roleMode;
+      state.session.stage = "auth";
+      saveLocalOnly();
+      render();
+    });
+  });
+
+  document.getElementById("sendOtpBtn")?.addEventListener("click", () => {
+    const email = (document.getElementById("authEmailInput")?.value || "").trim().toLowerCase();
+    const name = (document.getElementById("authNameInput")?.value || "").trim();
+    if (!email || !email.includes("@")) {
+      window.alert("Enter a valid email address.");
+      return;
+    }
+    issuedOtpCode = generateSixDigitOtp();
+    state.session.pendingEmail = email;
+    state.session.pendingName = name;
+    state.session.stage = "otp";
+    saveLocalOnly();
+    render();
+  });
+
+  document.getElementById("resendOtpBtn")?.addEventListener("click", () => {
+    issuedOtpCode = generateSixDigitOtp();
+    render();
+  });
+
+  document.getElementById("verifyOtpBtn")?.addEventListener("click", () => {
+    const entered = (document.getElementById("otpInput")?.value || "").trim();
+    if (!entered || entered !== issuedOtpCode) {
+      window.alert("OTP does not match. Check the 6-digit code and try again.");
+      return;
+    }
+
+    const email = state.session.pendingEmail;
+    const existing = state.members.find((m) => (m.email || "").toLowerCase() === email);
+
+    if (existing && existing.approved) {
+      if (existing.role === "admin" && !verifyAdminPin("Enter 4-digit Admin PIN for " + ADMIN_EMAIL + ":")) {
+        return;
+      }
+      state.session.loggedIn = true;
+      state.session.userId = existing.id;
+      state.session.role = existing.role || "member";
+      state.session.stage = existing.userId ? "auth" : "username";
+      localDraft = loadUserDraft(existing.id, state.members);
+      saveLocalOnly();
+      render();
+    } else {
+      state.session.stage = "invite";
+      saveLocalOnly();
+      render();
+    }
+  });
+
+  document.getElementById("submitInviteBtn")?.addEventListener("click", () => {
+    const code = (document.getElementById("inviteCodeInput")?.value || "").trim().toUpperCase();
+    const idx = state.inviteCodes.findIndex((c) => c.code === code);
+    if (idx === -1) {
+      window.alert("Invalid invite code.");
+      return;
+    }
+
+    state.inviteCodes.splice(idx, 1);
+    const email = state.session.pendingEmail;
+    const defaultName = state.session.pendingName || email.split("@")[0];
+    const newId = "u_" + Date.now().toString(36);
+
+    state.members.push({
+      id: newId,
+      userId: "",
+      name: defaultName,
+      email,
+      role: "member",
+      approved: true,
+      upiId: "",
+      avatarDataUrl: "",
+    });
+
+    state.session.userId = newId;
+    state.session.role = "member";
+    state.session.pendingName = defaultName;
+    state.session.stage = "username";
+    localDraft = loadUserDraft(newId, state.members);
+    saveState();
+    render();
+  });
+
+  document.getElementById("completeAccountBtn")?.addEventListener("click", () => {
+    const fullName = (document.getElementById("setupNameInput")?.value || "").trim();
+    const handle = normalizeUserId(document.getElementById("setupHandleInput")?.value || "");
+
+    if (!fullName) {
+      window.alert("Enter your name.");
+      return;
+    }
+    if (handle.length < 3) {
+      window.alert("@userId must be at least 3 characters.");
+      return;
+    }
+    if (isUserIdTaken(handle, state.session.userId)) {
+      window.alert("@" + handle + " is already taken. Choose another @userId.");
+      return;
+    }
+
+    state.members = state.members.map((m) => (m.id === state.session.userId ? { ...m, name: fullName, userId: handle } : m));
+    state.session.loggedIn = true;
+    state.session.stage = "auth";
+    touchPresence();
+    saveState();
+    render();
+  });
+
+  document.getElementById("adminSignInBtn")?.addEventListener("click", () => {
+    const email = (document.getElementById("adminEmailInput")?.value || "").trim().toLowerCase();
+    const pin = (document.getElementById("adminPinInput")?.value || "").trim();
+    if (email !== ADMIN_EMAIL) {
+      window.alert("Access denied. Only " + ADMIN_EMAIL + " is authorized as Admin.");
+      return;
+    }
+    if (pin !== getAdminPin()) {
+      window.alert("Incorrect Admin PIN.");
+      return;
+    }
+    sessionStorage.setItem(ADMIN_UNLOCK_KEY, "1");
+    state.members = enforceAdminEmail(state.members);
+    const adminMember = state.members.find((m) => m.role === "admin");
+
+    state.session = {
+      loggedIn: true,
+      userId: adminMember.id,
+      role: "admin",
+      stage: "auth",
+      pendingEmail: "",
+      pendingName: "",
+      pendingAvatarUrl: "",
+      pendingRole: "admin",
+    };
+    localDraft = loadUserDraft(adminMember.id, state.members);
+    touchPresence();
+    saveState();
+    render();
+  });
+
+  document.getElementById("backToLoginBtn")?.addEventListener("click", () => {
+    state.session.stage = "auth";
+    saveLocalOnly();
+    render();
+  });
+}
+
+function bindMainEvents(activeUser, isAdmin) {
+  const appRoot = document.getElementById("app");
+  if (!appRoot) return;
+
+  if (appRoot._udharClickHandler) {
+    appRoot.removeEventListener("click", appRoot._udharClickHandler);
+  }
+  if (appRoot._udharChangeHandler) {
+    appRoot.removeEventListener("change", appRoot._udharChangeHandler);
+  }
+  if (appRoot._udharInputHandler) {
+    appRoot.removeEventListener("input", appRoot._udharInputHandler);
+  }
+
+  const closeMenu = () => {
+    if (!menuOpen) return;
+    menuOpen = false;
+    document.getElementById("navDrawer")?.classList.remove("open");
+    document.getElementById("drawerBackdrop")?.classList.remove("open");
+    const hb = document.getElementById("hamburgerBtn");
+    if (hb) {
+      hb.setAttribute("aria-expanded", "false");
+      hb.textContent = "\u2630";
+    }
+  };
+
+  appRoot._udharClickHandler = (e) => {
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target) return;
+
+    if (target.closest("#hamburgerBtn")) {
+      e.preventDefault();
+      menuOpen = !menuOpen;
+      render();
+      return;
+    }
+
+    if (target.closest("#closeDrawerBtn") || target.closest("#drawerBackdrop")) {
+      e.preventDefault();
+      closeMenu();
+      render();
+      return;
+    }
+
+    if (target.closest("#homeBrandBtn")) {
+      e.preventDefault();
+      menuOpen = false;
+      state.activeTab = "split";
+      saveLocalOnly();
+      window.scrollTo({ top: 0, behavior: "instant" });
+      render();
+      return;
+    }
+
+    const navEl = target.closest("[data-nav]");
+    if (navEl) {
+      e.preventDefault();
+      const nextTab = navEl.getAttribute("data-nav");
+      if (nextTab) {
+        menuOpen = false;
+        state.activeTab = nextTab;
+        saveLocalOnly();
+        window.scrollTo({ top: 0, behavior: "instant" });
+        render();
+      }
+      return;
+    }
+
+    if (target.closest("#headerLogoutBtn") || target.closest("#signOutBtn")) {
+      e.preventDefault();
+      if (activeUser.role === "admin") {
+        sessionStorage.removeItem(ADMIN_UNLOCK_KEY);
+      }
+      menuOpen = false;
+      state.session = { ...defaultState.session, stage: "auth" };
+      saveLocalOnly();
+      render();
+      return;
+    }
+
+    if (target.closest("#dismissNoticeBtn")) {
+      subtleAlertText = "";
+      render();
+      return;
+    }
+
+    const presetBtn = target.closest("[data-preset-title]");
+    if (presetBtn) {
+      localDraft.title = presetBtn.getAttribute("data-preset-title") || "";
+      saveUserDraft();
+      render();
+      return;
+    }
+
+    const qtyBtn = target.closest("[data-enable-qty]");
+    if (qtyBtn) {
+      const idx = Number(qtyBtn.getAttribute("data-enable-qty"));
+      if (localDraft.items[idx]) {
+        localDraft.items[idx].showQty = true;
+        saveUserDraft();
+        render();
+      }
+      return;
+    }
+
+    const allBtn = target.closest("[data-toggle-all]");
+    if (allBtn) {
+      const idx = Number(allBtn.getAttribute("data-toggle-all"));
+      const item = localDraft.items[idx];
+      if (item) {
+        item.participants =
+          item.participants.length === state.members.length ? [] : state.members.map((m) => m.id);
+        saveUserDraft();
+        render();
+      }
+      return;
+    }
+
+    const pChip = target.closest("[data-toggle-p]");
+    if (pChip) {
+      const raw = pChip.getAttribute("data-toggle-p") || "";
+      const [idxStr, mid] = raw.split(":");
+      const idx = Number(idxStr);
+      const item = localDraft.items[idx];
+      if (item && mid) {
+        item.participants = item.participants.includes(mid)
+          ? item.participants.filter((id) => id !== mid)
+          : [...item.participants, mid];
+        saveUserDraft();
+        render();
+      }
+      return;
+    }
+
+    const rmItemBtn = target.closest("[data-rm-item]");
+    if (rmItemBtn) {
+      const idx = Number(rmItemBtn.getAttribute("data-rm-item"));
+      if (localDraft.items.length > 1) {
+        localDraft.items.splice(idx, 1);
+        saveUserDraft();
+        render();
+      }
+      return;
+    }
+
+    if (target.closest("#addItemBtn")) {
+      localDraft.items.push({
+        id: "i_" + Date.now(),
+        name: "",
+        qty: 1,
+        price: 0,
+        showQty: false,
+        participants: state.members.map((m) => m.id),
+      });
+      saveUserDraft();
+      render();
+      return;
+    }
+
+    if (target.closest("#saveSplitBtn")) {
+      createDebts();
+      return;
+    }
+
+    const cashBtn = target.closest("[data-req-cash]");
+    if (cashBtn) {
+      requestCashPayment(cashBtn.getAttribute("data-req-cash"));
+      return;
+    }
+
+    const settleBtn = target.closest("[data-settle-debt]");
+    if (settleBtn) {
+      settleDebt(settleBtn.getAttribute("data-settle-debt"));
+      return;
+    }
+
+    const delDebtBtn = target.closest("[data-del-debt]");
+    if (delDebtBtn) {
+      deleteDebt(delDebtBtn.getAttribute("data-del-debt"));
+      return;
+    }
+
+    const copyUpiBtn = target.closest("[data-copy-upi]");
+    if (copyUpiBtn) {
+      const upiVal = copyUpiBtn.getAttribute("data-copy-upi") || "";
+      if (upiVal && navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(upiVal).catch(() => {});
+      }
+      window.alert("UPI ID: " + upiVal);
+      return;
+    }
+
+    if (target.closest("#clearAvatarBtn")) {
+      activeUser.avatarDataUrl = "";
+      activeUser.avatarUrl = "";
+      persistAndSync("Removed profile photo");
+      return;
+    }
+
+    if (target.closest("#saveProfileBtn")) {
+      const nameVal = (document.getElementById("profileNameInput")?.value || "").trim();
+      const handleVal = sanitizeHandle(document.getElementById("profileUserIdInput")?.value || "");
+      const upiVal = (document.getElementById("profileUpiInput")?.value || "").trim();
+      if (!nameVal) {
+        window.alert("Display name cannot be empty.");
+        return;
+      }
+      activeUser.name = nameVal;
+      if (handleVal) {
+        const taken = state.members.some((m) => m.id !== activeUser.id && m.userId === handleVal);
+        if (taken) {
+          window.alert("@" + handleVal + " is already taken.");
+          return;
+        }
+        activeUser.userId = handleVal;
+      }
+      activeUser.upiId = upiVal;
+      persistAndSync("Updated profile & UPI ID");
+      return;
+    }
+
+    if (target.closest("#saveSettingsUpiBtn")) {
+      const upiVal = (document.getElementById("settingsUpiInput")?.value || "").trim();
+      activeUser.upiId = upiVal;
+      persistAndSync("Saved UPI ID (" + (upiVal || "cleared") + ")");
+      return;
+    }
+
+    if (target.closest("#addMemberBtn") && isAdmin) {
+      const inp = document.getElementById("newMemberName");
+      const rawName = (inp?.value || "").trim();
+      if (!rawName) return;
+      const baseHandle = sanitizeHandle(rawName) || "member";
+      let handle = baseHandle;
+      let n = 2;
+      while (state.members.some((m) => m.userId === handle)) {
+        handle = baseHandle + n++;
+      }
+      state.members.push({
+        id: "u_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 5),
+        userId: handle,
+        name: rawName,
+        email: "",
+        role: "member",
+        approved: true,
+        upiId: "",
+        avatarDataUrl: "",
+      });
+      if (inp) inp.value = "";
+      persistAndSync("Added " + rawName);
+      return;
+    }
+
+    const rmMemBtn = target.closest("[data-rm-member]");
+    if (rmMemBtn && isAdmin) {
+      const mid = rmMemBtn.getAttribute("data-rm-member");
+      if (mid && mid !== activeUser.id) {
+        state.members = state.members.filter((m) => m.id !== mid);
+        persistAndSync("Removed member");
+      }
+      return;
+    }
+
+    if (target.closest("#unlockAdminBtn")) {
+      if (verifyAdminPin("Enter 4-digit Admin PIN:")) {
+        render();
+      }
+      return;
+    }
+
+    if (target.closest("#genInviteBtn") && isAdmin) {
+      const newInv = { code: generateInviteCode(), createdAt: Date.now() };
+      state.inviteCodes.unshift(newInv);
+      persistAndSync("Generated invite code " + newInv.code);
+      return;
+    }
+
+    const copyInvBtn = target.closest("[data-copy-inv]");
+    if (copyInvBtn) {
+      const codeVal = copyInvBtn.getAttribute("data-copy-inv") || "";
+      if (codeVal && navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(codeVal).catch(() => {});
+      }
+      window.alert("Invite code: " + codeVal);
+      return;
+    }
+
+    const delInvBtn = target.closest("[data-del-inv]");
+    if (delInvBtn && isAdmin) {
+      const codeVal = delInvBtn.getAttribute("data-del-inv");
+      state.inviteCodes = state.inviteCodes.filter((c) => c.code !== codeVal);
+      persistAndSync("Removed invite code");
+      return;
+    }
+
+    if (target.closest("#changePinBtn") && isAdmin) {
+      const nextPin = window.prompt("Enter new 4-digit Admin PIN:", getAdminPin());
+      if (nextPin && /^\d{4}$/.test(nextPin.trim())) {
+        setAdminPin(nextPin.trim());
+        persistAndSync("Updated Admin PIN");
+      } else if (nextPin !== null) {
+        window.alert("PIN must be exactly 4 digits.");
+      }
+      return;
+    }
+
+    if (target.closest("#lockAdminBtn")) {
+      sessionStorage.removeItem(ADMIN_UNLOCK_KEY);
+      render();
+      return;
+    }
+
+    if (target.closest("#saveSyncBtn") && isAdmin) {
+      const roomVal = (document.getElementById("syncRoomInput")?.value || "").trim() || "hostel-circle";
+      const apiVal = (document.getElementById("syncApiKeyInput")?.value || "").trim();
+      const projVal = (document.getElementById("syncProjectIdInput")?.value || "").trim();
+      state.groupCode = roomVal;
+      localStorage.setItem(
+        SYNC_CFG_KEY,
+        JSON.stringify({ ...EMBEDDED_FIREBASE_CONFIG, apiKey: apiVal, projectId: projVal })
+      );
+      saveLocalOnly();
+      initCloudSync();
+      render();
+      return;
+    }
+
+    if (target.closest("#exportJsonBtn")) {
+      const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "udhar-backup.json";
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+  };
+
+  appRoot._udharInputHandler = (e) => {
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target) return;
+
+    if (target.id === "billTitle") {
+      localDraft.title = target.value;
+      saveUserDraft();
+      return;
+    }
+    if (target.id === "billDue") {
+      localDraft.dueDate = target.value;
+      saveUserDraft();
+      return;
+    }
+    if (target.hasAttribute("data-item-name")) {
+      const idx = Number(target.getAttribute("data-item-name"));
+      if (localDraft.items[idx]) {
+        localDraft.items[idx].name = target.value;
+        saveUserDraft();
+      }
+      return;
+    }
+    if (target.hasAttribute("data-item-qty")) {
+      const idx = Number(target.getAttribute("data-item-qty"));
+      if (localDraft.items[idx]) {
+        localDraft.items[idx].qty = Math.max(1, Number(target.value) || 1);
+        saveUserDraft();
+      }
+      return;
+    }
+    if (target.hasAttribute("data-item-price")) {
+      const idx = Number(target.getAttribute("data-item-price"));
+      if (localDraft.items[idx]) {
+        localDraft.items[idx].price = Math.max(0, Number(target.value) || 0);
+        saveUserDraft();
+      }
+    }
+  };
+
+  appRoot._udharChangeHandler = async (e) => {
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target) return;
+
+    if (target.id === "billPayer") {
+      localDraft.payerId = target.value;
+      saveUserDraft();
+      render();
+      return;
+    }
+
+    if (target.id === "profileAvatarInput" && target.files && target.files[0]) {
+      try {
+        activeUser.avatarDataUrl = await compressImage(target.files[0], 260);
+        persistAndSync("Updated profile photo");
+      } catch {
+        const reader = new FileReader();
+        reader.onload = () => {
+          activeUser.avatarDataUrl = String(reader.result || "");
+          persistAndSync("Updated profile photo");
+        };
+        reader.readAsDataURL(target.files[0]);
+      }
+      return;
+    }
+
+    if (target.hasAttribute("data-upload-qr") && target.files && target.files[0]) {
+      const debtId = target.getAttribute("data-upload-qr");
+      const reader = new FileReader();
+      reader.onload = () => {
+        const d = state.debts.find((x) => x.id === debtId);
+        if (d) {
+          d.fixedQrDataUrl = String(reader.result || "");
+          persistAndSync("Uploaded payment QR");
+        }
+      };
+      reader.readAsDataURL(target.files[0]);
+    }
+  };
+
+  appRoot.addEventListener("click", appRoot._udharClickHandler);
+  appRoot.addEventListener("input", appRoot._udharInputHandler);
+  appRoot.addEventListener("change", appRoot._udharChangeHandler);
+}
+
+initCloudSync();
 render();
