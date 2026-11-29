@@ -21,6 +21,28 @@ const EMBEDDED_FIREBASE_CONFIG = {
   measurementId: "G-QDK3PR64KJ",
 };
 
+function getItemSharesMap(item, members = state.members) {
+  const raw = item?.participants;
+  const map = {};
+  if (Array.isArray(raw)) {
+    for (const uid of raw) {
+      if (members.some((m) => m.id === uid)) {
+        map[uid] = (map[uid] || 0) + 1;
+      }
+    }
+    return map;
+  }
+  if (raw && typeof raw === "object") {
+    for (const [uid, count] of Object.entries(raw)) {
+      const n = Math.max(0, Math.floor(Number(count) || 0));
+      if (n > 0 && members.some((m) => m.id === uid)) {
+        map[uid] = n;
+      }
+    }
+  }
+  return map;
+}
+
 function makeEmptyDraft(members) {
   return {
     title: "",
@@ -33,7 +55,7 @@ function makeEmptyDraft(members) {
         qty: 1,
         price: 0,
         showQty: false,
-        participants: members.map((m) => m.id),
+        participants: Object.fromEntries(members.map((m) => [m.id, 1])),
       },
     ],
   };
@@ -381,15 +403,26 @@ function computeShares(items) {
   }
   for (const item of items) {
     const lineTotal = round2((Number(item.qty) || 1) * (Number(item.price) || 0));
-    const list = item.participants || [];
-    if (lineTotal <= 0 || !list.length) continue;
-    const share = round2(lineTotal / list.length);
+    const sharesMap = getItemSharesMap(item, state.members);
+    const totalPortions = Object.values(sharesMap).reduce((sum, c) => sum + c, 0);
+    if (lineTotal <= 0 || totalPortions <= 0) continue;
+
+    const unitCost = lineTotal / totalPortions;
     const label = (item.name || "").trim() || "Item";
-    for (const uid of list) {
-      if (!(uid in totals)) continue;
+    let allocated = 0;
+    const entries = Object.entries(sharesMap);
+
+    entries.forEach(([uid, count], idx) => {
+      if (!(uid in totals)) return;
+      const share =
+        idx === entries.length - 1
+          ? round2(lineTotal - allocated)
+          : round2(unitCost * count);
+      allocated = round2(allocated + share);
       totals[uid] = round2(totals[uid] + share);
-      breakdowns[uid].push(label + " (\u20B9" + share + ")");
-    }
+      const multTag = count > 1 ? ` ${count}x` : "";
+      breakdowns[uid].push(`${label}${multTag} (\u20B9${share})`);
+    });
   }
   return { totals, breakdowns };
 }
@@ -813,8 +846,12 @@ function renderSplitTab() {
       ${localDraft.items
         .map((item, idx) => {
           const lineTotal = round2((Number(item.qty) || 1) * (Number(item.price) || 0));
-          const perHead = item.participants.length ? round2(lineTotal / item.participants.length) : 0;
-          const allPicked = item.participants.length === state.members.length;
+          const sharesMap = getItemSharesMap(item, state.members);
+          const totalPortions = Object.values(sharesMap).reduce((s, c) => s + c, 0);
+          const perPortion = totalPortions > 0 ? round2(lineTotal / totalPortions) : 0;
+          const allPicked =
+            state.members.length > 0 &&
+            state.members.every((m) => (sharesMap[m.id] || 0) === 1);
           const showQty = Boolean(item.showQty) || Number(item.qty) > 1;
 
           return `
@@ -841,18 +878,20 @@ function renderSplitTab() {
               </div>
 
               <div class="chips" style="margin:6px 0;">
-                <button type="button" class="chip ${allPicked ? "selected" : ""}" data-toggle-all="${idx}">Everyone</button>
+                <button type="button" class="chip ${allPicked ? "selected" : ""}" data-toggle-all="${idx}">Everyone 1x</button>
                 ${state.members
                   .map((m) => {
-                    const on = item.participants.includes(m.id);
-                    return '<span class="chip ' + (on ? "selected" : "") + '" data-toggle-p="' + idx + ":" + m.id + '">' + m.name + "</span>";
+                    const count = sharesMap[m.id] || 0;
+                    const badge = count > 1 ? ` <span class="portion-pill">${count}x</span>` : "";
+                    return `<span class="chip ${count > 0 ? "selected" : ""}" data-toggle-p="${idx}:${m.id}">${m.name}${badge}</span>`;
                   })
                   .join("")}
               </div>
 
               <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.82rem; color:var(--text-secondary);">
-                <span><b>\u20B9${lineTotal}</b> total \u00B7 <b>\u20B9${perHead}</b>/head</span>
+                <span><b>\u20B9${lineTotal}</b> total · <b>\u20B9${perPortion}</b>/portion (${totalPortions}x) · <span style="color:var(--text-muted);">tap again for 2x</span></span>
                 <div style="display:flex; gap:6px;">
+                  ${totalPortions > 0 ? '<button type="button" class="btn btn-ghost btn-sm" data-reset-p="' + idx + '">Reset</button>' : ""}
                   ${!showQty ? '<button type="button" class="btn btn-ghost btn-sm" data-enable-qty="' + idx + '">\u00D7 Qty</button>' : ""}
                   ${localDraft.items.length > 1 ? '<button type="button" class="btn btn-ghost btn-sm" data-rm-item="' + idx + '">Remove</button>' : ""}
                 </div>
@@ -1526,8 +1565,13 @@ function bindMainEvents(activeUser, isAdmin) {
       const idx = Number(allBtn.getAttribute("data-toggle-all"));
       const item = localDraft.items[idx];
       if (item) {
-        item.participants =
-          item.participants.length === state.members.length ? [] : state.members.map((m) => m.id);
+        const cur = getItemSharesMap(item, state.members);
+        const allOne =
+          state.members.length > 0 &&
+          state.members.every((m) => (cur[m.id] || 0) === 1);
+        item.participants = allOne
+          ? {}
+          : Object.fromEntries(state.members.map((m) => [m.id, 1]));
         saveUserDraft();
         render();
       }
@@ -1541,9 +1585,25 @@ function bindMainEvents(activeUser, isAdmin) {
       const idx = Number(idxStr);
       const item = localDraft.items[idx];
       if (item && mid) {
-        item.participants = item.participants.includes(mid)
-          ? item.participants.filter((id) => id !== mid)
-          : [...item.participants, mid];
+        const cur = getItemSharesMap(item, state.members);
+        const nextCount = ((cur[mid] || 0) + 1) % 6; // 0 -> 1x -> 2x -> 3x -> 4x -> 5x -> 0
+        if (nextCount === 0) {
+          delete cur[mid];
+        } else {
+          cur[mid] = nextCount;
+        }
+        item.participants = cur;
+        saveUserDraft();
+        render();
+      }
+      return;
+    }
+
+    const resetPBtn = target.closest("[data-reset-p]");
+    if (resetPBtn) {
+      const idx = Number(resetPBtn.getAttribute("data-reset-p"));
+      if (localDraft.items[idx]) {
+        localDraft.items[idx].participants = {};
         saveUserDraft();
         render();
       }
@@ -1568,7 +1628,7 @@ function bindMainEvents(activeUser, isAdmin) {
         qty: 1,
         price: 0,
         showQty: false,
-        participants: state.members.map((m) => m.id),
+        participants: Object.fromEntries(state.members.map((m) => [m.id, 1])),
       });
       saveUserDraft();
       render();
