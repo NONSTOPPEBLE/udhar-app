@@ -387,11 +387,20 @@ function getSavedFirebaseConfig() {
     const raw = localStorage.getItem(SYNC_CFG_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed?.apiKey && parsed?.projectId) return parsed;
+      if (parsed?.apiKey && parsed?.projectId) {
+        return {
+          ...EMBEDDED_FIREBASE_CONFIG,
+          ...parsed,
+          authDomain: parsed.authDomain || EMBEDDED_FIREBASE_CONFIG.authDomain || (parsed.projectId + ".firebaseapp.com"),
+        };
+      }
     }
   } catch {}
   if (EMBEDDED_FIREBASE_CONFIG?.apiKey && EMBEDDED_FIREBASE_CONFIG?.projectId) {
-    return EMBEDDED_FIREBASE_CONFIG;
+    return {
+      ...EMBEDDED_FIREBASE_CONFIG,
+      authDomain: EMBEDDED_FIREBASE_CONFIG.authDomain || (EMBEDDED_FIREBASE_CONFIG.projectId + ".firebaseapp.com"),
+    };
   }
   return null;
 }
