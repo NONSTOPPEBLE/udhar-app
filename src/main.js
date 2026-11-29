@@ -231,7 +231,6 @@ function initCloudSync() {
     unsubscribeCloud = onSnapshot(
       cloudDocRef,
       (snap) => {
-        if (isUploadingPfp) return;
         lastSyncError = "";
         if (!snap.exists()) {
           if (!hasLoadedRemoteOnce) {
@@ -242,17 +241,24 @@ function initCloudSync() {
         }
         const remote = snap.data() || {};
         hasLoadedRemoteOnce = true;
+
+        const prevMembersJson = JSON.stringify(state.members);
+        const prevDebtsJson = JSON.stringify(state.debts);
+
         const mergedMembers = enforceAdminEmail(mergeById(state.members, remote.members));
         const mergedDebts = mergeById(state.debts, remote.debts);
-        const changed =
-          JSON.stringify(mergedMembers) !== JSON.stringify(state.members) ||
-          JSON.stringify(mergedDebts) !== JSON.stringify(state.debts);
 
         state.groupCode = remote.groupCode || state.groupCode;
         state.members = mergedMembers.length ? mergedMembers : state.members;
         state.debts = mergedDebts;
         saveLocalOnly();
-        if (changed) render();
+
+        if (
+          JSON.stringify(state.members) !== prevMembersJson ||
+          JSON.stringify(state.debts) !== prevDebtsJson
+        ) {
+          render();
+        }
       },
       (err) => {
         lastSyncError = err?.code || err?.message || "Sync blocked";
@@ -1079,7 +1085,9 @@ function bindMainEvents(activeUser) {
       menuOpen = false;
       state.activeTab = nav.getAttribute("data-nav");
       saveLocalOnly();
-      return render();
+      render();
+      refreshFromCloudOnce().then(() => render());
+      return;
     }
 
     if (t.closest("#signOutBtn")) {
@@ -1389,6 +1397,19 @@ function bindMainEvents(activeUser) {
   root.addEventListener("input", root._input);
   root.addEventListener("change", root._change);
 }
+
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && cloudDocRef && syncMode === "cloud") {
+    refreshFromCloudOnce().then(() => render());
+  }
+});
+
+window.addEventListener("focus", () => {
+  if (cloudDocRef && syncMode === "cloud") {
+    refreshFromCloudOnce().then(() => render());
+  }
+});
 
 initCloudSync();
 render();
