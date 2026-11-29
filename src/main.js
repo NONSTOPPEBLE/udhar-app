@@ -2343,32 +2343,6 @@ if (typeof window !== "undefined") {
     initCleanUdharChrome();
   }
 }
-
-
-
-function applyTabFocusAndPrivacy() {
-  if (typeof state === "undefined" || !state || !state.session || !state.session.loggedIn) return;
-  const tab = state.activeTab || "split";
-  const uid = state.session.userId;
-
-  // Hide the "You Owe / Owed to You" top summary block on Split, Profile, Settings, and Statement
-  const appEl = document.getElementById("app");
-  if (appEl) {
-    const blocks = appEl.querySelectorAll("div, section");
-    for (const el of blocks) {
-      const txt = (el.textContent || "").trim();
-      if (
-        txt.startsWith("You Owe") &&
-        txt.includes("Owed to You") &&
-        txt.length < 140
-      ) {
-        el.style.display = tab === "dues" ? "" : "none";
-        break;
-      }
-    }
-  }
-}
-
 function initCleanUdharChrome() {
   const THEME_KEY = "udhar_theme_mode_v1";
   const DEMO_UPI_ID = "9408719207@ybl";
@@ -2626,8 +2600,7 @@ function initCleanUdharChrome() {
   }
 
   function syncChrome() {
-    applyTabFocusAndPrivacy();
-    placeThemeToggleInHeader();
+placeThemeToggleInHeader();
 
     if (typeof state === "undefined" || !state || !state.session || !state.session.loggedIn) {
       document.getElementById("udharBottomNav")?.remove();
@@ -2744,5 +2717,133 @@ if (typeof window !== "undefined") {
     document.addEventListener("DOMContentLoaded", initCleanUdharChrome, { once: true });
   } else {
     initCleanUdharChrome();
+  }
+}
+
+
+function initHighContrastAndRoomGuard() {
+  const ROOM_INVITE_CODE = "HOSTEL2026";
+  const THEME_KEY = "udhar_theme_mode_v1";
+
+  let style = document.getElementById("udharContrastGuardStyle");
+  if (!style) {
+    style = document.createElement("style");
+    style.id = "udharContrastGuardStyle";
+    style.textContent = `
+      body[data-theme="light"] .progress-label,
+      body[data-theme="light"] .bar-label,
+      body[data-theme="light"] [class*="progress"] span,
+      body[data-theme="light"] [class*="bar"] span {
+        color: #0f172a !important;
+        font-weight: 600 !important;
+      }
+      body[data-theme="light"] .muted,
+      body[data-theme="light"] .text-muted,
+      body[data-theme="light"] small {
+        color: #334155 !important;
+      }
+      body[data-theme="light"] button,
+      body[data-theme="light"] .btn {
+        color: #0f172a;
+      }
+      body[data-theme="light"] .btn-primary,
+      body[data-theme="light"] button.primary {
+        color: #ffffff !important;
+        background: #15803d !important;
+        border-color: #15803d !important;
+      }
+      .udhar-invite-box {
+        margin-top: 8px;
+        margin-bottom: 10px;
+      }
+      .udhar-invite-input {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 9px 11px;
+        border-radius: 8px;
+        border: 1px solid #334155;
+        font-size: 0.85rem;
+      }
+      body[data-theme="light"] .udhar-invite-input {
+        background: #f8faf9 !important;
+        color: #0f172a !important;
+        border-color: #94a3b8 !important;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  // Add optional/required room invite code input on login screen for new external signups
+  function ensureInviteInput() {
+    if (typeof state !== "undefined" && state?.session?.loggedIn) {
+      document.getElementById("udharInviteWrap")?.remove();
+      return;
+    }
+    const loginBtn = document.getElementById("memberLoginBtn");
+    if (!loginBtn || !loginBtn.parentElement || document.getElementById("udharInviteWrap")) return;
+
+    const wrap = document.createElement("div");
+    wrap.id = "udharInviteWrap";
+    wrap.className = "udhar-invite-box";
+    wrap.innerHTML = `
+      <label for="udharRoomInviteInput" style="display:block; font-size:0.78rem; margin-bottom:4px;">Room Invite Code (required for new members)</label>
+      <input id="udharRoomInviteInput" class="udhar-invite-input" type="text" placeholder="Enter room invite code" autocomplete="off" />
+    `;
+    loginBtn.parentElement.insertBefore(wrap, loginBtn);
+  }
+
+  // Intercept new member registration so random emails on public GitHub Pages cannot auto-join hostel-circle
+  const origAlert = window.alert.bind(window);
+  if (!window.__udharInviteGuardInstalled) {
+    window.__udharInviteGuardInstalled = true;
+    document.addEventListener(
+      "click",
+      (e) => {
+        const btn = e.target instanceof Element ? e.target.closest("#memberLoginBtn") : null;
+        if (!btn || typeof state === "undefined" || !state) return;
+
+        const emailInput = document.getElementById("authEmailInput");
+        const email = (emailInput?.value || "").trim().toLowerCase();
+        if (!email || !email.includes("@")) return;
+
+        const alreadyMember = Array.isArray(state.members) &&
+          state.members.some((m) => m && (m.email || "").trim().toLowerCase() === email);
+
+        if (!alreadyMember) {
+          const codeVal = (document.getElementById("udharRoomInviteInput")?.value || "").trim().toUpperCase();
+          if (codeVal !== ROOM_INVITE_CODE) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            origAlert("New accounts require a valid Room Invite Code to join this hostel room. Use Try Local Demo (No Firebase Save) to test locally.");
+          }
+        }
+      },
+      true
+    );
+  }
+
+  ensureInviteInput();
+
+  if (typeof render === "function" && !window.__udharContrastGuardRenderWrapped) {
+    window.__udharContrastGuardRenderWrapped = true;
+    const prevRender = render;
+    render = function wrappedContrastRender(...args) {
+      const r = prevRender.apply(this, args);
+      ensureInviteInput();
+      const saved = (() => {
+        try { return localStorage.getItem(THEME_KEY) || "dark"; } catch { return "dark"; }
+      })();
+      document.documentElement.setAttribute("data-theme", saved);
+      document.body.setAttribute("data-theme", saved);
+      return r;
+    };
+  }
+}
+
+if (typeof window !== "undefined") {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initHighContrastAndRoomGuard, { once: true });
+  } else {
+    initHighContrastAndRoomGuard();
   }
 }
