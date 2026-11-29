@@ -654,6 +654,15 @@ async function hydrateQrs() {
   }
 }
 
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function round2(n) {
   return Math.round(n * 100) / 100;
 }
@@ -725,22 +734,28 @@ function triggerSubtleSplitNotice(message) {
 
 function createDebts() {
   const { title, payerId, dueDate, items } = localDraft;
+  const cleanPayerId = state.members.some((m) => m.id === payerId)
+    ? payerId
+    : state.session.userId || state.members[0]?.id;
+  if (!cleanPayerId) return;
+
   const { totals, breakdowns } = computeShares(items);
   const createdAt = new Date().toISOString().slice(0, 10);
+  const safeDue = /^\d{4}-\d{2}-\d{2}$/.test(String(dueDate || "")) ? String(dueDate) : "";
   let created = 0;
 
   for (const m of state.members) {
-    if (m.id === payerId) continue;
-    const amt = totals[m.id] || 0;
-    if (amt <= 0) continue;
+    if (m.id === cleanPayerId) continue;
+    const amt = round2(Number(totals[m.id]) || 0);
+    if (!Number.isFinite(amt) || amt <= 0) continue;
     state.debts.unshift({
       id: "d_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
-      title: (title || "").trim() || "Shared Bill",
-      payerId,
+      title: String(title || "").trim().slice(0, 80) || "Shared Bill",
+      payerId: cleanPayerId,
       debtorId: m.id,
       amount: amt,
-      itemsBreakdown: breakdowns[m.id],
-      dueDate: dueDate || "",
+      itemsBreakdown: Array.isArray(breakdowns[m.id]) ? breakdowns[m.id].slice(0, 25) : [],
+      dueDate: safeDue,
       createdAt,
       status: "pending",
       fixedQrDataUrl: "",
@@ -755,7 +770,7 @@ function createDebts() {
 
   triggerSubtleSplitNotice(
     "Split created: " +
-      ((title || "").trim() || "Shared Bill") +
+      (String(title || "").trim().slice(0, 80) || "Shared Bill") +
       " (" +
       created +
       " share" +
@@ -770,20 +785,35 @@ function createDebts() {
 }
 
 function requestCashPayment(debtId) {
+  const actorId = state.session.userId;
+  if (!actorId || !debtId) return;
   state.debts = state.debts.map((d) =>
-    d.id === debtId && d.status === "pending" ? { ...d, status: "cash_requested" } : d
+    d.id === debtId && d.debtorId === actorId && d.status === "pending"
+      ? { ...d, status: "cash_requested" }
+      : d
   );
   persistAndSync("Cash payment requested");
 }
 
 function settleDebt(debtId) {
-  state.debts = state.debts.map((d) =>
-    d.id === debtId ? { ...d, status: "settled", settledAt: new Date().toISOString().slice(0, 10) } : d
-  );
+  const actorId = state.session.userId;
+  const activeUser = state.members.find((m) => m.id === actorId);
+  const canAdminSettle = activeUser?.role === "admin" && isAdminUnlocked();
+  if (!actorId || !debtId) return;
+
+  state.debts = state.debts.map((d) => {
+    if (d.id !== debtId) return d;
+    if (d.payerId !== actorId && !canAdminSettle) return d;
+    return { ...d, status: "settled", settledAt: new Date().toISOString().slice(0, 10) };
+  });
   persistAndSync("Marked settled");
 }
 
 function deleteDebt(debtId) {
+  const actorId = state.session.userId;
+  const activeUser = state.members.find((m) => m.id === actorId);
+  const isAdmin = activeUser?.role === "admin" && isAdminUnlocked();
+  if (!isAdmin || !debtId) return;
   state.debts = state.debts.filter((d) => d.id !== debtId);
   persistAndSync("Deleted entry");
 }
@@ -839,7 +869,7 @@ function renderAuthScreen() {
       <div class="auth-flow">
         <div class="auth-panel">
           <div class="auth-title">Verify Email OTP</div>
-          <div class="auth-subtitle">Enter the 6-digit verification code sent to <b>${s.pendingEmail}</b>.</div>
+          <div class="auth-subtitle">Enter the 6-digit verification code sent to <b>${escapeHtml(s.pendingEmail)}</b>.</div>
 
           <div class="field-group">
             <label for="otpInput">6-Digit OTP</label>
@@ -896,7 +926,7 @@ function renderAuthScreen() {
 
           <div class="field-group">
             <label for="setupNameInput">Full Name</label>
-            <input id="setupNameInput" type="text" value="${s.pendingName || ""}" placeholder="Your name" />
+            <input id="setupNameInput" type="text" value="${escapeHtml(s.pendingName || "")}" placeholder="Your name" />
           </div>
 
           <div class="field-group">
@@ -938,7 +968,7 @@ function renderAuthScreen() {
 
               <div class="field-group">
                 <label for="authEmailInput">Email Address or @username</label>
-                <input id="authEmailInput" type="text" value="${s.pendingEmail || ""}" placeholder="name@example.com or @username" />
+                <input id="authEmailInput" type="text" value="${escapeHtml(s.pendingEmail || "")}" placeholder="name@example.com or @username" />
               </div>
 
               <div class="field-group">
@@ -1317,7 +1347,7 @@ function renderDuesTab(currentUserId, isAdmin) {
               <div class="debt-top">
                 <div>
                   <div style="font-weight:700;">${getMemberName(d.debtorId)} \u2192 ${getMemberName(d.payerId)}</div>
-                  <div style="font-size:0.8rem; color:var(--text-muted);">${d.title}${d.dueDate ? " \u00B7 Due " + d.dueDate : ""}</div>
+                  <div style="font-size:0.8rem; color:var(--text-muted);">${escapeHtml(d.title)}${d.dueDate ? " \u00B7 Due " + d.dueDate : ""}</div>
                 </div>
                 <div>
                   <div class="debt-amount">\u20B9${d.amount}</div>
@@ -1431,7 +1461,7 @@ function renderProfileGraphs(userId) {
                 return `
                   <div class="history-item">
                     <div>
-                      <div style="font-weight:600;">${h.title}</div>
+                      <div style="font-weight:600;">${escapeHtml(h.title)}</div>
                       <div style="font-size:0.76rem; color:var(--text-muted);">
                         ${incoming ? "From " + peer : "To " + peer} \u00B7 ${h.createdAt || "Recent"}
                       </div>
@@ -1480,17 +1510,17 @@ function renderProfileTab(user) {
 
         <div class="field-group">
           <label for="editNameInput">Display Name</label>
-          <input id="editNameInput" type="text" value="${user.name}" />
+          <input id="editNameInput" type="text" value="${escapeHtml(user.name)}" />
         </div>
 
         <div class="field-group">
           <label for="editHandleInput">Unique @userId</label>
-          <input id="editHandleInput" type="text" value="${user.userId}" style="text-transform:lowercase;" />
+          <input id="editHandleInput" type="text" value="${escapeHtml(user.userId)}" style="text-transform:lowercase;" />
         </div>
 
         <div class="field-group">
           <label for="editUpiInput">UPI ID (for receiving payments)</label>
-          <input id="editUpiInput" type="text" value="${user.upiId || ""}" placeholder="username@bank" />
+          <input id="editUpiInput" type="text" value="${escapeHtml(user.upiId || "")}" placeholder="username@bank" />
         </div>
 
         <button type="button" class="btn btn-primary" id="saveProfileBtn">Save Profile</button>
