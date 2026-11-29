@@ -1,7 +1,18 @@
 import QRCode from "qrcode";
 import "./style.css";
 import { initializeApp } from "firebase/app";
-import { getFirestore, doc, onSnapshot, setDoc } from "firebase/firestore";
+import { getFirestore, doc, getDoc, onSnapshot, setDoc } from "firebase/firestore";
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  sendSignInLinkToEmail,
+  isSignInWithEmailLink,
+  signInWithEmailLink,
+  signOut,
+} from "firebase/auth";
 
 const STORAGE_KEY = "udhar_ledger_v8";
 const ADMIN_EMAIL = "vatsalgame28@gmail.com";
@@ -69,6 +80,9 @@ let state = loadState();
 let localDraft = loadUserDraft(state.session.userId, state.members);
 let issuedOtpCode = "";
 let cloudDocRef = null;
+let cloudDb = null;
+let firebaseAuth = null;
+const EMAIL_LINK_STORAGE_KEY = "udhar_email_for_signin_v1";
 let syncMode = "local";
 let unsubscribeCloud = null;
 let presenceTimer = null;
@@ -222,6 +236,152 @@ function generateInviteCode() {
   return code;
 }
 
+function normalizeEmail(raw) {
+  return String(raw || "").trim().toLowerCase();
+}
+
+function findMemberByEmailOrHandle(identifier) {
+  const raw = String(identifier || "").trim();
+  if (!raw) return null;
+  if (raw.includes("@") && !raw.startsWith("@")) {
+    const email = normalizeEmail(raw);
+    return state.members.find((m) => normalizeEmail(m.email) === email) || null;
+  }
+  const handle = normalizeUserId(raw);
+  if (!handle) return null;
+  return state.members.find((m) => normalizeUserId(m.userId) === handle) || null;
+}
+
+async function syncCanonicalUserRecord(member) {
+  if (!cloudDb || !member) return;
+  const email = normalizeEmail(member.email);
+  const handle = normalizeUserId(member.userId);
+  const payload = {
+    id: member.id,
+    userId: handle,
+    name: member.name || "Member",
+    email,
+    upiId: member.upiId || "",
+    avatarDataUrl: member.avatarDataUrl || "",
+    role: email === ADMIN_EMAIL ? "admin" : "member",
+    updatedAt: Date.now(),
+  };
+  try {
+    if (email) {
+      await setDoc(doc(cloudDb, "udhar_users", email), payload, { merge: true });
+    }
+    if (handle) {
+      await setDoc(doc(cloudDb, "udhar_handles", handle), { email, id: member.id, updatedAt: Date.now() }, { merge: true });
+    }
+  } catch {}
+}
+
+async function resolveCanonicalMemberFromCloud(identifier) {
+  const localMatch = findMemberByEmailOrHandle(identifier);
+  if (localMatch) return localMatch;
+  if (!cloudDb) return null;
+
+  const raw = String(identifier || "").trim();
+  try {
+    let email = "";
+    if (raw.includes("@") && !raw.startsWith("@")) {
+      email = normalizeEmail(raw);
+    } else {
+      const handle = normalizeUserId(raw);
+      if (handle) {
+        const hSnap = await getDoc(doc(cloudDb, "udhar_handles", handle));
+        if (hSnap.exists()) email = normalizeEmail(hSnap.data().email);
+      }
+    }
+    if (!email) return null;
+    const uSnap = await getDoc(doc(cloudDb, "udhar_users", email));
+    if (!uSnap.exists()) return null;
+    const data = uSnap.data();
+    const existingById = state.members.find((m) => m.id === data.id || normalizeEmail(m.email) === email);
+    if (existingById) return existingById;
+
+    const hydrated = {
+      id: data.id || "u_" + Date.now().toString(36),
+      userId: normalizeUserId(data.userId) || email.split("@")[0].replace(/[^a-z0-9._]/g, ""),
+      name: data.name || email.split("@")[0],
+      email,
+      role: email === ADMIN_EMAIL ? "admin" : "member",
+      approved: true,
+      upiId: data.upiId || "",
+      avatarDataUrl: data.avatarDataUrl || "",
+    };
+    state.members = enforceAdminEmail([...state.members, hydrated]);
+    saveState();
+    return state.members.find((m) => normalizeEmail(m.email) === email) || hydrated;
+  } catch {
+    return null;
+  }
+}
+
+function finalizeAuthenticatedMember(member, fallbackPhoto = "") {
+  const email = normalizeEmail(member.email);
+  const isTargetAdmin = email === ADMIN_EMAIL;
+  if (isTargetAdmin && !verifyAdminPin("Enter 4-digit Admin PIN for " + ADMIN_EMAIL + ":")) {
+    return false;
+  }
+  state.members = enforceAdminEmail(
+    state.members.map((m) =>
+      m.id === member.id
+        ? {
+            ...m,
+            email: email || m.email,
+            avatarDataUrl: m.avatarDataUrl || fallbackPhoto || "",
+            approved: true,
+          }
+        : m
+    )
+  );
+  const syncedMember = state.members.find((m) => m.id === member.id) || member;
+  state.session = {
+    loggedIn: true,
+    userId: syncedMember.id,
+    role: syncedMember.role || "member",
+    stage: syncedMember.userId ? "auth" : "username",
+    pendingEmail: email,
+    pendingName: syncedMember.name || "",
+    pendingRole: syncedMember.role || "member",
+  };
+  localDraft = loadUserDraft(syncedMember.id, state.members);
+  touchPresence();
+  saveState();
+  syncCanonicalUserRecord(syncedMember);
+  render();
+  return true;
+}
+
+async function handleGoogleUserProfile(gUser) {
+  const email = normalizeEmail(gUser?.email);
+  if (!email) return;
+  const displayName = (gUser?.displayName || email.split("@")[0]).trim();
+  const photoURL = gUser?.photoURL || "";
+
+  let member = await resolveCanonicalMemberFromCloud(email);
+  if (member) {
+    finalizeAuthenticatedMember(member, photoURL);
+    return;
+  }
+
+  // Admin email auto-provisions; new members either join if inviteCodes empty or enter invite code
+  if (email === ADMIN_EMAIL) {
+    state.members = enforceAdminEmail(state.members);
+    const adminMember = state.members.find((m) => normalizeEmail(m.email) === ADMIN_EMAIL);
+    finalizeAuthenticatedMember(adminMember, photoURL);
+    return;
+  }
+
+  state.session.pendingEmail = email;
+  state.session.pendingName = displayName;
+  state.session.pendingRole = "member";
+  state.session.stage = "invite";
+  saveLocalOnly();
+  render();
+}
+
 function getSavedFirebaseConfig() {
   try {
     const raw = localStorage.getItem(SYNC_CFG_KEY);
@@ -251,6 +411,30 @@ function connectCloudIfConfigured() {
   try {
     const app = initializeApp(cfg, "udhar-core-" + cfg.projectId);
     const db = getFirestore(app);
+    cloudDb = db;
+    firebaseAuth = getAuth(app);
+
+    getRedirectResult(firebaseAuth)
+      .then((res) => {
+        if (res?.user) handleGoogleUserProfile(res.user);
+      })
+      .catch(() => {});
+
+    if (isSignInWithEmailLink(firebaseAuth, window.location.href)) {
+      let savedEmail = localStorage.getItem(EMAIL_LINK_STORAGE_KEY) || "";
+      if (!savedEmail) {
+        savedEmail = window.prompt("Confirm your email address to complete sign-in:") || "";
+      }
+      if (savedEmail) {
+        signInWithEmailLink(firebaseAuth, normalizeEmail(savedEmail), window.location.href)
+          .then((res) => {
+            localStorage.removeItem(EMAIL_LINK_STORAGE_KEY);
+            window.history.replaceState({}, document.title, window.location.pathname);
+            if (res?.user) handleGoogleUserProfile(res.user);
+          })
+          .catch(() => {});
+      }
+    }
     const code =
       (state.groupCode || "hostel-circle")
         .trim()
@@ -634,9 +818,17 @@ function renderAuthScreen() {
         ${
           !isAdminTab
             ? `
+              <button type="button" class="btn" id="googleSignInBtn" style="width:100%; margin-bottom:14px; border-color:var(--border-strong); font-weight:700;">
+                <span style="color:#4285F4; font-weight:900;">G</span> Continue with Google
+              </button>
+
+              <div style="text-align:center; font-size:0.76rem; color:var(--text-muted); margin-bottom:12px;">
+                or sign in with Email / @username
+              </div>
+
               <div class="field-group">
-                <label for="authEmailInput">Email Address</label>
-                <input id="authEmailInput" type="email" value="${s.pendingEmail || ""}" placeholder="name@example.com" />
+                <label for="authEmailInput">Email Address or @username</label>
+                <input id="authEmailInput" type="text" value="${s.pendingEmail || ""}" placeholder="name@example.com or @username" />
               </div>
 
               <div class="field-group">
@@ -644,7 +836,7 @@ function renderAuthScreen() {
                 <input id="authNameInput" type="text" value="${s.pendingName || ""}" placeholder="Your name" />
               </div>
 
-              <button type="button" class="btn btn-primary" id="sendOtpBtn">Send Email OTP</button>
+              <button type="button" class="btn btn-primary" id="sendOtpBtn">Continue with Email / OTP</button>
             `
             : `
               <div class="field-group">
@@ -1319,16 +1511,60 @@ function bindAuthEvents() {
     });
   });
 
-  document.getElementById("sendOtpBtn")?.addEventListener("click", () => {
-    const email = (document.getElementById("authEmailInput")?.value || "").trim().toLowerCase();
-    const name = (document.getElementById("authNameInput")?.value || "").trim();
-    if (!email || !email.includes("@")) {
-      window.alert("Enter a valid email address.");
+  document.getElementById("googleSignInBtn")?.addEventListener("click", async () => {
+    if (!firebaseAuth) {
+      window.alert("Firebase Auth is not configured yet. Add API Key & Project ID in Settings -> Room Sync.");
       return;
     }
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: "select_account" });
+    try {
+      const result = await signInWithPopup(firebaseAuth, provider);
+      if (result?.user) {
+        await handleGoogleUserProfile(result.user);
+      }
+    } catch (err) {
+      if (err?.code === "auth/popup-blocked" || err?.code === "auth/cancelled-popup-request") {
+        await signInWithRedirect(firebaseAuth, provider);
+        return;
+      }
+      window.alert("Google Sign-In error: " + (err?.message || "Enable Google provider & domain in Firebase Console."));
+    }
+  });
+
+  document.getElementById("sendOtpBtn")?.addEventListener("click", async () => {
+    const rawIdentifier = (document.getElementById("authEmailInput")?.value || "").trim();
+    const name = (document.getElementById("authNameInput")?.value || "").trim();
+    if (!rawIdentifier) {
+      window.alert("Enter your email address or @username.");
+      return;
+    }
+
+    const matchedMember = await resolveCanonicalMemberFromCloud(rawIdentifier);
+    const resolvedEmail = matchedMember?.email
+      ? normalizeEmail(matchedMember.email)
+      : rawIdentifier.includes("@") && !rawIdentifier.startsWith("@")
+      ? normalizeEmail(rawIdentifier)
+      : "";
+
+    if (!resolvedEmail) {
+      window.alert("No account found for @" + normalizeUserId(rawIdentifier) + ". Sign in with your email first.");
+      return;
+    }
+
+    if (firebaseAuth && resolvedEmail.includes("@")) {
+      try {
+        await sendSignInLinkToEmail(firebaseAuth, resolvedEmail, {
+          url: window.location.origin + window.location.pathname,
+          handleCodeInApp: true,
+        });
+        localStorage.setItem(EMAIL_LINK_STORAGE_KEY, resolvedEmail);
+      } catch {}
+    }
+
     issuedOtpCode = generateSixDigitOtp();
-    state.session.pendingEmail = email;
-    state.session.pendingName = name;
+    state.session.pendingEmail = resolvedEmail;
+    state.session.pendingName = name || matchedMember?.name || "";
     state.session.stage = "otp";
     saveLocalOnly();
     render();
@@ -1429,6 +1665,8 @@ function bindAuthEvents() {
     state.session.stage = "auth";
     touchPresence();
     saveState();
+    const createdMember = state.members.find((m) => m.id === state.session.userId);
+    if (createdMember) syncCanonicalUserRecord(createdMember);
     render();
   });
 
@@ -1531,6 +1769,9 @@ function bindMainEvents(activeUser, isAdmin) {
       e.preventDefault();
       if (activeUser.role === "admin") {
         sessionStorage.removeItem(ADMIN_UNLOCK_KEY);
+      }
+      if (firebaseAuth) {
+        signOut(firebaseAuth).catch(() => {});
       }
       menuOpen = false;
       state.session = { ...defaultState.session, stage: "auth" };
@@ -1670,6 +1911,8 @@ function bindMainEvents(activeUser, isAdmin) {
           ? { ...m, name: nameVal, userId: handleVal || m.userId, upiId: upiVal }
           : m
       );
+      const updatedMember = state.members.find((m) => m.id === activeUser.id);
+      if (updatedMember) syncCanonicalUserRecord(updatedMember);
       persistAndSync("Profile saved");
       return;
     }
