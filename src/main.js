@@ -104,6 +104,51 @@ let subtleAlertText = "";
 let subtleAlertTimer = null;
 const qrCache = new Map();
 
+let lastSyncError = "";
+let hasLoadedRemoteOnce = false;
+
+function mergeById(localArr = [], remoteArr = [], key = "id") {
+  const map = new Map();
+  for (const item of Array.isArray(localArr) ? localArr : []) {
+    if (item && item[key] !== undefined) map.set(String(item[key]), { ...item });
+  }
+  for (const item of Array.isArray(remoteArr) ? remoteArr : []) {
+    if (!item || item[key] === undefined) continue;
+    const id = String(item[key]);
+    const prev = map.get(id);
+    if (!prev) {
+      map.set(id, { ...item });
+    } else {
+      const prevTs = Number(prev.updatedAt || prev.createdAt || 0);
+      const nextTs = Number(item.updatedAt || item.createdAt || 0);
+      map.set(id, nextTs >= prevTs ? { ...prev, ...item } : { ...item, ...prev });
+    }
+  }
+  return Array.from(map.values());
+}
+
+function mergeInviteCodes(localInv = [], remoteInv = []) {
+  const map = new Map();
+  for (const c of Array.isArray(localInv) ? localInv : []) {
+    const code = typeof c === "string" ? c : c?.code;
+    if (!code) continue;
+    map.set(code.toUpperCase(), typeof c === "string" ? { code: c.toUpperCase(), createdAt: 0 } : { ...c, code: c.code.toUpperCase() });
+  }
+  for (const c of Array.isArray(remoteInv) ? remoteInv : []) {
+    const code = typeof c === "string" ? c : c?.code;
+    if (!code) continue;
+    const upper = code.toUpperCase();
+    const prev = map.get(upper);
+    const obj = typeof c === "string" ? { code: upper, createdAt: 0 } : { ...c, code: upper };
+    if (!prev || Number(obj.createdAt || 0) >= Number(prev.createdAt || 0)) {
+      map.set(upper, obj);
+    }
+  }
+  return Array.from(map.values());
+}
+
+
+
 function round2(n) {
   return Math.round((Number(n) || 0) * 100) / 100;
 }
@@ -184,26 +229,22 @@ function saveLocalOnly() {
 function saveState() {
   saveLocalOnly();
   if (cloudDocRef && syncMode === "cloud") {
-    setDoc(
-      cloudDocRef,
-      {
-        groupCode: state.groupCode,
-        inviteCodes: state.inviteCodes,
-        members: state.members,
-        debts: state.debts,
-        updatedAt: Date.now(),
-      },
-      { merge: true }
-    ).catch(() => {});
+    const payload = {
+      groupCode: state.groupCode || "hostel-circle",
+      inviteCodes: state.inviteCodes,
+      members: state.members,
+      debts: state.debts,
+      updatedAt: Date.now(),
+    };
+    setDoc(cloudDocRef, payload, { merge: true })
+      .then(() => {
+        lastSyncError = "";
+      })
+      .catch((err) => {
+        lastSyncError = err?.code || err?.message || "Firestore write failed";
+        console.warn("Udhar Firestore sync error:", err);
+      });
   }
-}
-
-function persistAndSync(noticeMsg = "") {
-  saveState();
-  if (noticeMsg) {
-    triggerSubtleSplitNotice(noticeMsg);
-  }
-  render();
 }
 
 function normalizeUserId(raw) {
@@ -271,6 +312,9 @@ function initCloudSync() {
     unsubscribeCloud();
     unsubscribeCloud = null;
   }
+  hasLoadedRemoteOnce = false;
+  lastSyncError = "";
+
   const cfg = getSavedFirebaseConfig();
   if (!cfg?.apiKey || !cfg?.projectId) {
     cloudDocRef = null;
@@ -286,30 +330,46 @@ function initCloudSync() {
         .trim()
         .toLowerCase()
         .replace(/[^a-z0-9-_]/g, "-") || "hostel-circle";
+    state.groupCode = code;
     cloudDocRef = doc(db, "udhar_groups", code);
     syncMode = "cloud";
 
-    unsubscribeCloud = onSnapshot(cloudDocRef, (snap) => {
-      if (snap.exists()) {
-        const remote = snap.data();
-        const nextMembers = enforceAdminEmail(
-          Array.isArray(remote.members) && remote.members.length ? remote.members : state.members
-        );
-        const sessionValid = !state.session.loggedIn || nextMembers.some((m) => m.id === state.session.userId);
-        state = {
-          ...state,
-          session: sessionValid ? state.session : { ...defaultState.session },
-          inviteCodes: Array.isArray(remote.inviteCodes) ? remote.inviteCodes : state.inviteCodes,
-          members: nextMembers,
-          debts: Array.isArray(remote.debts) ? remote.debts : state.debts,
-        };
-        saveLocalOnly();
+    unsubscribeCloud = onSnapshot(
+      cloudDocRef,
+      (snap) => {
+        lastSyncError = "";
+        if (snap.exists()) {
+          const remote = snap.data() || {};
+          const mergedMembers = enforceAdminEmail(
+            mergeById(state.members, remote.members, "id")
+          );
+          const mergedDebts = mergeById(state.debts, remote.debts, "id");
+          const mergedInvites = mergeInviteCodes(state.inviteCodes, remote.inviteCodes);
+
+          state = {
+            ...state,
+            groupCode: remote.groupCode || state.groupCode,
+            inviteCodes: mergedInvites,
+            members: mergedMembers.length ? mergedMembers : state.members,
+            debts: mergedDebts,
+          };
+          hasLoadedRemoteOnce = true;
+          saveLocalOnly();
+          render();
+        } else if (!hasLoadedRemoteOnce) {
+          hasLoadedRemoteOnce = true;
+          saveState();
+        }
+      },
+      (err) => {
+        lastSyncError = err?.code || err?.message || "Firestore listener error";
+        syncMode = "local";
+        console.warn("Udhar Firestore onSnapshot error:", err);
         render();
-      } else {
-        saveState();
       }
-    });
-  } catch {
+    );
+  } catch (err) {
+    lastSyncError = err?.message || "Failed to initialize Firestore";
     cloudDocRef = null;
     syncMode = "local";
   }
@@ -652,7 +712,7 @@ function renderAuthScreen() {
     <div class="auth-flow">
       <div class="auth-panel">
         <div class="auth-title">Udhar</div>
-        <div class="auth-subtitle">Sign in or create an account with email OTP verification.</div>
+        <div class="auth-subtitle">Sign in or create an account with email OTP verification.${lastSyncError ? '<div style="margin-top:6px; color:#f9a8d4; font-size:0.78rem;">Sync status: ' + lastSyncError + '</div>' : ''}</div>
 
         <div class="mode-bar">
           <button type="button" class="mode-btn ${!isAdminTab ? "active" : ""}" data-role-mode="member">User Sign In / Sign Up</button>
@@ -1268,7 +1328,7 @@ function renderSettingsTab(activeUser, isAdmin) {
 
             <div class="section-bar">
               <h2>Admin Security & Room Sync</h2>
-              <span>${syncMode === "cloud" ? "Synced" : "Local"}</span>
+              <span>${syncMode === "cloud" ? (lastSyncError ? "Sync Issue: " + lastSyncError : "Cloud Live") : "Local Only"}${lastSyncError ? " (" + lastSyncError + ")" : ""}</span>
             </div>
             <div class="line-block">
               <div class="action-row" style="margin-top:0; margin-bottom:12px;">
@@ -1361,7 +1421,7 @@ function bindAuthEvents() {
 
   document.getElementById("submitInviteBtn")?.addEventListener("click", () => {
     const code = (document.getElementById("inviteCodeInput")?.value || "").trim().toUpperCase();
-    const idx = state.inviteCodes.findIndex((c) => c.code === code);
+    const idx = state.inviteCodes.findIndex((c) => String(typeof c === "string" ? c : c?.code || "").trim().toUpperCase() === code);
     if (idx === -1) {
       window.alert("Invalid invite code.");
       return;
@@ -1723,6 +1783,7 @@ function bindMainEvents(activeUser, isAdmin) {
         approved: true,
         upiId: "",
         avatarDataUrl: "",
+        updatedAt: Date.now(),
       });
       if (inp) inp.value = "";
       persistAndSync("Added " + rawName);
