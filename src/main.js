@@ -16,51 +16,14 @@ import "./style.css";
 import { initializeApp } from "firebase/app";
 import { getFirestore, doc, getDoc, onSnapshot, setDoc } from "firebase/firestore";
 
-
-function syncActiveSessionWithMembers() {
-  try {
-    if (typeof state === "undefined" || !state || !state.session || !state.session.loggedIn) return;
-    const members = Array.isArray(state.members) ? state.members : [];
-    const stillExists = members.some((m) => m && m.id === state.session.userId);
-    if (!stillExists) {
-      state.session = { loggedIn: false, userId: null, isAdmin: false };
-      if (typeof saveLocalOnly === "function") saveLocalOnly();
-      if (typeof subtleAlertText !== "undefined") {
-        subtleAlertText = "Your account was removed by an admin.";
-      }
-    }
-  } catch {}
-}
-
-function purgeOrphanedDebtsForRemovedMembers() {
-  try {
-    if (typeof state === "undefined" || !state) return;
-    const validIds = new Set((Array.isArray(state.members) ? state.members : []).map((m) => m && m.id).filter(Boolean));
-    state.debts = (Array.isArray(state.debts) ? state.debts : []).filter(
-      (d) => d && validIds.has(d.payerId) && validIds.has(d.debtorId)
-    );
-  } catch {}
-}
-
-function broadcastStateChange(statusMessage) {
-  try {
-    if (typeof state !== "undefined" && state) {
-      state.updatedAt = Date.now();
-    }
-    if (typeof persistAndSync === "function") {
-      persistAndSync(statusMessage || "Synced across devices");
-    } else if (typeof saveLocalOnly === "function") {
-      saveLocalOnly();
-    }
-  } catch {}
-}
-
 const STORAGE_KEY = "udhar_ledger_v8";
 const ADMIN_EMAIL = "vatsalgame28@gmail.com";
 const DRAFT_PREFIX = "udhar_draft_v8_";
 const SYNC_CFG_KEY = "udhar_firebase_cfg_v1";
 const ADMIN_PIN_KEY = "udhar_admin_pin_v1";
 const ADMIN_UNLOCK_KEY = "udhar_admin_unlocked_v1";
+const THEME_KEY = "udhar_theme_mode_v1";
+const DEMO_UPI_ID = "9408719207@ybl";
 
 const FIREBASE_CONFIG = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || "AIzaSyDg9yDla0yrbyjGlmH4FqXR1IvTwcOF_ps",
@@ -76,6 +39,7 @@ const FIREBASE_CONFIG = {
 const TABS = [
   { id: "split", label: "Split", drawerLabel: "Split Bill" },
   { id: "dues", label: "Dues", drawerLabel: "Dues & Settlements" },
+  { id: "statement", label: "Statement", drawerLabel: "My Statement" },
   { id: "profile", label: "Profile", drawerLabel: "Profile & UPI" },
   { id: "settings", label: "Settings", drawerLabel: "Settings" },
 ];
@@ -139,7 +103,7 @@ const defaultMembers = [
 ];
 
 const defaultState = {
-  session: { loggedIn: false, userId: null, role: "member", pendingEmail: "", pendingName: "", pendingRole: "member" },
+  session: { loggedIn: false, userId: null, role: "member", isDemo: false, pendingEmail: "", pendingName: "", pendingRole: "member" },
   activeTab: "split",
   groupCode: "hostel-circle",
   members: defaultMembers,
@@ -199,6 +163,7 @@ function loadUserDraft(uid, members) {
 let state = loadState();
 let localDraft = loadUserDraft(state.session.userId, state.members);
 let cloudDocRef = null;
+let cloudDb = null;
 let syncMode = "local";
 let lastSyncError = "";
 let hasLoadedRemoteOnce = false;
@@ -209,6 +174,52 @@ let subtleAlertText = "";
 let subtleAlertTimer = null;
 const qrCache = new Map();
 const SEEN_ALERTS_PREFIX = "udhar_seen_alerts_v1_";
+
+function getThemeMode() {
+  try {
+    return localStorage.getItem(THEME_KEY) === "light" ? "light" : "dark";
+  } catch {
+    return "dark";
+  }
+}
+
+function applyThemeMode(mode) {
+  const clean = mode === "light" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", clean);
+  document.body.setAttribute("data-theme", clean);
+  try {
+    localStorage.setItem(THEME_KEY, clean);
+  } catch {}
+  const btn = document.getElementById("themeToggleBtn");
+  if (btn) {
+    btn.textContent = clean === "light" ? "Dark" : "Light";
+  }
+}
+
+function syncActiveSessionWithMembers() {
+  try {
+    if (!state?.session?.loggedIn || state.session.isDemo) return;
+    if (!hasLoadedRemoteOnce) return;
+    const members = Array.isArray(state.members) ? state.members : [];
+    if (!members.length) return;
+    const stillExists = members.some((m) => m && m.id === state.session.userId);
+    if (!stillExists) {
+      state.session = { ...defaultState.session };
+      saveLocalOnly();
+      subtleAlertText = "Your account was removed by an admin.";
+    }
+  } catch {}
+}
+
+function purgeOrphanedDebtsForRemovedMembers() {
+  try {
+    if (!state) return;
+    const validIds = new Set((Array.isArray(state.members) ? state.members : []).map((m) => m && m.id).filter(Boolean));
+    state.debts = (Array.isArray(state.debts) ? state.debts : []).filter(
+      (d) => d && validIds.has(d.payerId) && validIds.has(d.debtorId)
+    );
+  } catch {}
+}
 
 function getSeenAlertKeys(uid) {
   try {
@@ -276,13 +287,95 @@ function pushSystemNotificationIfAllowed(title, body) {
 }
 
 const saveLocalOnly = () => {
-  if (typeof purgeOrphanedDebtsForRemovedMembers === "function") purgeOrphanedDebtsForRemovedMembers();
+  purgeOrphanedDebtsForRemovedMembers();
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
 };
 const saveUserDraft = () => localStorage.setItem(DRAFT_PREFIX + (state.session.userId || "guest"), JSON.stringify(localDraft));
 
+async function syncUserRecordsToFirestore(member) {
+  try {
+    if (!member || !cloudDb || state.session.isDemo) return;
+    const emailKey = String(member.email || "").trim().toLowerCase();
+    const handleKey = sanitizeHandle(member.userId || member.name || "");
+    const now = Date.now();
+    const writes = [];
+
+    if (emailKey) {
+      writes.push(
+        setDoc(
+          doc(cloudDb, "udhar_users", emailKey),
+          {
+            id: member.id,
+            userId: handleKey || member.userId || "",
+            name: member.name || "Member",
+            email: emailKey,
+            role: member.role || "member",
+            upiId: member.upiId || "",
+            avatarDataUrl: member.avatarDataUrl || "",
+            passwordHash: member.passwordHash || "",
+            groupCode: state.groupCode || "hostel-circle",
+            updatedAt: now,
+          },
+          { merge: true }
+        )
+      );
+    }
+
+    if (handleKey) {
+      writes.push(
+        setDoc(
+          doc(cloudDb, "udhar_handles", handleKey),
+          {
+            id: member.id,
+            email: emailKey,
+            userId: handleKey,
+            updatedAt: now,
+          },
+          { merge: true }
+        )
+      );
+    }
+
+    if (member.id) {
+      const userDebts = (state.debts || []).filter((d) => d && (d.payerId === member.id || d.debtorId === member.id));
+      writes.push(
+        setDoc(
+          doc(cloudDb, "udhar_individual", String(member.id)),
+          {
+            userId: member.id,
+            handle: handleKey,
+            name: member.name || "Member",
+            email: emailKey,
+            groupCode: state.groupCode || "hostel-circle",
+            debts: userDebts,
+            updatedAt: now,
+          },
+          { merge: true }
+        )
+      );
+    }
+
+    writes.push(
+      setDoc(
+        doc(cloudDb, "rooms", "main-room"),
+        {
+          groupCode: state.groupCode || "hostel-circle",
+          members: state.members || [],
+          updatedAt: now,
+        },
+        { merge: true }
+      )
+    );
+
+    await Promise.all(writes);
+  } catch (err) {
+    lastSyncError = err?.code || escapeHtml(err?.message) || "User sync error";
+  }
+}
+
 function saveState() {
   saveLocalOnly();
+  if (state.session.isDemo) return;
   if (cloudDocRef && syncMode === "cloud") {
     setDoc(
       cloudDocRef,
@@ -319,26 +412,6 @@ function persistAndSync(msg = "") {
   render();
 }
 
-function mergeById(localArr = [], remoteArr = []) {
-  const map = new Map();
-  for (const item of localArr || []) {
-    if (item?.id) map.set(String(item.id), { ...item });
-  }
-  for (const item of remoteArr || []) {
-    if (!item?.id) continue;
-    const id = String(item.id);
-    const prev = map.get(id);
-    if (!prev) {
-      map.set(id, { ...item });
-    } else {
-      const pTs = Number(prev.updatedAt || 0);
-      const nTs = Number(item.updatedAt || 0);
-      map.set(id, pTs > nTs ? { ...item, ...prev } : { ...prev, ...item });
-    }
-  }
-  return Array.from(map.values());
-}
-
 function getFirebaseConfig() {
   try {
     const raw = localStorage.getItem(SYNC_CFG_KEY);
@@ -348,91 +421,6 @@ function getFirebaseConfig() {
     }
   } catch {}
   return FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.projectId ? FIREBASE_CONFIG : null;
-}
-
-
-async function syncUserRecordsToFirestore(member) {
-  try {
-    if (!member || !cloudDocRef) return;
-    const db = cloudDocRef.firestore;
-    const emailKey = String(member.email || "").trim().toLowerCase();
-    const handleKey = sanitizeHandle(member.userId || member.name || "");
-    const now = Date.now();
-    const writes = [];
-
-    if (emailKey) {
-      writes.push(
-        setDoc(
-          doc(db, "udhar_users", emailKey),
-          {
-            id: member.id,
-            userId: handleKey || member.userId || "",
-            name: member.name || "Member",
-            email: emailKey,
-            role: member.role || "member",
-            upiId: member.upiId || "",
-            avatarDataUrl: member.avatarDataUrl || "",
-            passwordHash: member.passwordHash || "",
-            groupCode: state.groupCode || "hostel-circle",
-            updatedAt: now,
-          },
-          { merge: true }
-        )
-      );
-    }
-
-    if (handleKey) {
-      writes.push(
-        setDoc(
-          doc(db, "udhar_handles", handleKey),
-          {
-            id: member.id,
-            email: emailKey,
-            userId: handleKey,
-            updatedAt: now,
-          },
-          { merge: true }
-        )
-      );
-    }
-
-    if (member.id) {
-      const userDebts = (state.debts || []).filter(
-        (d) => d && (d.payerId === member.id || d.debtorId === member.id)
-      );
-      writes.push(
-        setDoc(
-          doc(db, "udhar_individual", String(member.id)),
-          {
-            userId: member.id,
-            handle: handleKey,
-            name: member.name || "Member",
-            email: emailKey,
-            groupCode: state.groupCode || "hostel-circle",
-            debts: userDebts,
-            updatedAt: now,
-          },
-          { merge: true }
-        )
-      );
-    }
-
-    writes.push(
-      setDoc(
-        doc(db, "rooms", "main-room"),
-        {
-          groupCode: state.groupCode || "hostel-circle",
-          members: state.members || [],
-          updatedAt: now,
-        },
-        { merge: true }
-      )
-    );
-
-    await Promise.all(writes);
-  } catch (err) {
-    lastSyncError = err?.code || escapeHtml(err?.message) || "User sync error";
-  }
 }
 
 function initCloudSync() {
@@ -446,6 +434,7 @@ function initCloudSync() {
   const cfg = getFirebaseConfig();
   if (!cfg) {
     cloudDocRef = null;
+    cloudDb = null;
     syncMode = "local";
     return;
   }
@@ -453,19 +442,22 @@ function initCloudSync() {
   try {
     const app = initializeApp(cfg, "udhar-core");
     const db = getFirestore(app);
+    cloudDb = db;
     state.groupCode = (state.groupCode || "hostel-circle").trim().toLowerCase().replace(/[^a-z0-9-_]/g, "-") || "hostel-circle";
     cloudDocRef = doc(db, "udhar_groups", state.groupCode);
     syncMode = "cloud";
 
     unsubscribeCloud = onSnapshot(
-      cloudDocRef, (snap) => {
-      syncActiveSessionWithMembers();
+      cloudDocRef,
+      (snap) => {
+        if (state.session.isDemo) return;
         lastSyncError = "";
         if (!snap.exists()) {
           if (!hasLoadedRemoteOnce) {
             hasLoadedRemoteOnce = true;
             saveState();
           }
+          syncActiveSessionWithMembers();
           return;
         }
         const remote = snap.data() || {};
@@ -476,12 +468,11 @@ function initCloudSync() {
 
         const remoteMembers = Array.isArray(remote.members) && remote.members.length ? remote.members : state.members;
         const remoteDebts = Array.isArray(remote.debts) ? remote.debts : state.debts;
-        const mergedMembers = enforceAdminEmail(remoteMembers);
-        const mergedDebts = remoteDebts;
 
         state.groupCode = remote.groupCode || state.groupCode;
-        state.members = mergedMembers.length ? mergedMembers : state.members;
-        state.debts = mergedDebts;
+        state.members = enforceAdminEmail(remoteMembers);
+        state.debts = remoteDebts;
+        syncActiveSessionWithMembers();
         saveLocalOnly();
 
         if (
@@ -510,11 +501,12 @@ function initCloudSync() {
 }
 
 async function refreshFromCloudOnce() {
-  if (!cloudDocRef || syncMode !== "cloud") return;
+  if (!cloudDocRef || syncMode !== "cloud" || state.session.isDemo) return;
   try {
     const snap = await getDoc(cloudDocRef);
     if (!snap.exists()) return;
     const remote = snap.data() || {};
+    hasLoadedRemoteOnce = true;
     state.groupCode = remote.groupCode || state.groupCode;
     if (Array.isArray(remote.members) && remote.members.length) {
       state.members = enforceAdminEmail(remote.members);
@@ -522,6 +514,7 @@ async function refreshFromCloudOnce() {
     if (Array.isArray(remote.debts)) {
       state.debts = remote.debts;
     }
+    syncActiveSessionWithMembers();
     saveLocalOnly();
   } catch (err) {
     lastSyncError = err?.code || escapeHtml(err?.message) || "Cloud read error";
@@ -555,10 +548,10 @@ function resolveAvatarSrc(member) {
 function renderAvatar(member) {
   const src = resolveAvatarSrc(member);
   if (src) {
-    return `<img class="avatar" src="${src}" alt="${member?.name || "User"}" referrerpolicy="no-referrer" />`;
+    return `<img class="avatar" src="${src}" alt="${escapeHtml(member?.name || "User")}" referrerpolicy="no-referrer" />`;
   }
   const initial = (member?.name || "U").trim().charAt(0).toUpperCase();
-  return `<span class="avatar">${initial}</span>`;
+  return `<span class="avatar">${escapeHtml(initial)}</span>`;
 }
 
 function compressAvatarFile(file, maxSize = 180) {
@@ -567,12 +560,15 @@ function compressAvatarFile(file, maxSize = 180) {
     reader.onload = () => {
       const img = new Image();
       img.onload = () => {
+        const minSide = Math.min(img.width, img.height);
+        const sx = Math.max(0, Math.floor((img.width - minSide) / 2));
+        const sy = Math.max(0, Math.floor((img.height - minSide) / 2));
+        const outSize = Math.min(maxSize, minSide);
         const canvas = document.createElement("canvas");
-        const scale = Math.min(maxSize / img.width, maxSize / img.height, 1);
-        canvas.width = Math.max(1, Math.round(img.width * scale));
-        canvas.height = Math.max(1, Math.round(img.height * scale));
+        canvas.width = Math.max(1, outSize);
+        canvas.height = Math.max(1, outSize);
         const ctx = canvas.getContext("2d");
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, canvas.width, canvas.height);
         resolve(canvas.toDataURL("image/jpeg", 0.72));
       };
       img.onerror = reject;
@@ -656,8 +652,7 @@ function computeUserInsights(userId) {
 }
 
 function buildUpiLink(debt) {
-  const pa = getMemberUpi(debt.payerId);
-  if (!pa) return "";
+  const pa = getMemberUpi(debt.payerId) || DEMO_UPI_ID;
   const cleanAmt = Math.max(1, Math.round(Number(debt.amount || 0)));
   return `upi://pay?pa=${encodeURIComponent(pa)}&pn=${encodeURIComponent(getMemberName(debt.payerId))}&am=${cleanAmt}&cu=INR`;
 }
@@ -720,6 +715,57 @@ function createDebts() {
   persistAndSync(`Split created: ${created} share${created > 1 ? "s" : ""}`);
 }
 
+function enterLocalDemoSession() {
+  const demoMembers = [
+    makeMemberRecord({ id: "demo_u1", userId: "vatsal", name: "Vatsal", email: ADMIN_EMAIL, role: "admin", upiId: DEMO_UPI_ID }),
+    makeMemberRecord({ id: "demo_u2", userId: "henil", name: "Henil", email: "henil@demo.local", role: "member", upiId: DEMO_UPI_ID }),
+    makeMemberRecord({ id: "demo_u3", userId: "darshan", name: "Darshan", email: "darshan@demo.local", role: "member", upiId: DEMO_UPI_ID }),
+  ];
+  state.members = demoMembers;
+  state.debts = [
+    {
+      id: "demo_d1",
+      title: "Snacks & Chai",
+      payerId: "demo_u1",
+      debtorId: "demo_u2",
+      amount: 45,
+      itemsBreakdown: ["Snacks 3x (\u20B945)"],
+      dueDate: new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10),
+      createdAt: new Date().toISOString().slice(0, 10),
+      status: "pending",
+      fixedQrDataUrl: "",
+      updatedAt: Date.now(),
+    },
+    {
+      id: "demo_d2",
+      title: "Snacks & Chai",
+      payerId: "demo_u1",
+      debtorId: "demo_u3",
+      amount: 30,
+      itemsBreakdown: ["Snacks 2x (\u20B930)"],
+      dueDate: new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10),
+      createdAt: new Date().toISOString().slice(0, 10),
+      status: "pending",
+      fixedQrDataUrl: "",
+      updatedAt: Date.now(),
+    },
+  ];
+  state.session = {
+    loggedIn: true,
+    userId: "demo_u1",
+    role: "admin",
+    isDemo: true,
+    pendingEmail: "",
+    pendingName: "Vatsal",
+    pendingRole: "admin",
+  };
+  sessionStorage.setItem(ADMIN_UNLOCK_KEY, "1");
+  localDraft = makeEmptyDraft(state.members);
+  state.activeTab = "split";
+  notify("Local Demo active (not saved to Firebase)");
+  render();
+}
+
 function renderContactFooter() {
   return `
     <div class="auth-contact-block">
@@ -736,7 +782,7 @@ function renderContactFooter() {
 function renderAuthScreen() {
   const s = state.session;
   const isAdminTab = s.pendingRole === "admin";
-  const syncNote = lastSyncError ? `<div style="margin-top:6px; color:#f9a8d4; font-size:0.78rem;">Sync: ${escapeHtml(lastSyncError)}</div>` : "";
+  const syncNote = lastSyncError ? `<div style="margin-top:6px; color:var(--accent); font-size:0.78rem;">Sync: ${escapeHtml(lastSyncError)}</div>` : "";
 
   return `
     <div class="auth-flow">
@@ -753,29 +799,31 @@ function renderAuthScreen() {
           ? `
             <div class="field-group">
               <label for="authEmailInput">Email Address</label>
-              <input id="authEmailInput" type="email" value="${s.pendingEmail || ""}" placeholder="vatsalpro28@gmail.com" autocomplete="email" />
+              <input id="authEmailInput" type="email" value="${escapeHtml(s.pendingEmail || "")}" placeholder="vatsalpro28@gmail.com" autocomplete="email" />
             </div>
             <div class="field-group">
               <label for="authHandleInput">Username (@userId)</label>
-              <input id="authHandleInput" type="text" value="${s.pendingName || ""}" placeholder="e.g. vatsalpro28" style="text-transform:lowercase;" autocomplete="username" />
+              <input id="authHandleInput" type="text" value="${escapeHtml(s.pendingName || "")}" placeholder="e.g. vatsalpro28" style="text-transform:lowercase;" autocomplete="username" />
             </div>
             <div class="field-group">
               <label for="authPasswordInput">Password</label>
               <input id="authPasswordInput" type="password" placeholder="Default: email before @ (e.g. vatsalpro28)" autocomplete="current-password" />
             </div>
             <button type="button" class="btn btn-primary" id="memberLoginBtn">Continue to Udhar</button>
-            <div class="otp-note">Default password is your email ID before <b>@</b> (e.g. <code>vatsalpro28@gmail.com</code> → <code>vatsalpro28</code>).</div>
+            <button type="button" class="btn demo-btn" id="localDemoBtn">Try Local Demo (No Firebase Save)</button>
+            <div class="otp-note">Default password is your email ID before <b>@</b> (e.g. <code>vatsalpro28@gmail.com</code> → <code>vatsalpro28</code>). Sample UPI: <code>${DEMO_UPI_ID}</code>.</div>
           `
           : `
             <div class="field-group">
               <label for="adminEmailInput">Admin Email</label>
-              <input id="adminEmailInput" type="email" value="${s.pendingEmail || ADMIN_EMAIL}" />
+              <input id="adminEmailInput" type="email" value="${escapeHtml(s.pendingEmail || ADMIN_EMAIL)}" />
             </div>
             <div class="field-group">
               <label for="adminPinInput">4-Digit Admin PIN</label>
               <input id="adminPinInput" type="password" inputmode="numeric" maxlength="4" placeholder="1234" />
             </div>
             <button type="button" class="btn btn-primary" id="adminSignInBtn">Sign In as Admin</button>
+            <button type="button" class="btn demo-btn" id="localDemoBtn">Try Local Demo (No Firebase Save)</button>
           `
       }
 
@@ -794,7 +842,7 @@ function renderSplitTab() {
     0
   );
   const presets = ["Chai & Snacks", "Dinner", "Travel", "Groceries"];
-  const segColors = ["#ec4899", "#10b981", "#38bdf8", "#f59e0b", "#a78bfa", "#fb7185"];
+  const segColors = ["#10b981", "#0ea5e9", "#f59e0b", "#8b5cf6", "#ec4899", "#14b8a6"];
 
   return `
     <div>
@@ -803,23 +851,23 @@ function renderSplitTab() {
         <span style="color:var(--text-primary); font-weight:700;">\u20B9${round2(grandTotal)}</span>
       </div>
       <div class="preset-row">
-        ${presets.map((p) => `<button type="button" class="preset-pill ${localDraft.title === p ? "active" : ""}" data-preset-title="${p}">${p}</button>`).join("")}
+        ${presets.map((p) => `<button type="button" class="preset-pill ${localDraft.title === p ? "active" : ""}" data-preset-title="${escapeHtml(p)}">${escapeHtml(p)}</button>`).join("")}
       </div>
       <div class="grid-2" style="margin-bottom:8px;">
         <div class="field-group">
           <label for="billTitle">Bill Title</label>
-          <input id="billTitle" type="text" value="${localDraft.title || ""}" placeholder="What was this for?" />
+          <input id="billTitle" type="text" value="${escapeHtml(localDraft.title || "")}" placeholder="What was this for?" />
         </div>
         <div class="field-group">
           <label for="billPayer">Paid By</label>
           <select id="billPayer">
-            ${state.members.map((m) => `<option value="${m.id}" ${m.id === localDraft.payerId ? "selected" : ""}>${m.name}</option>`).join("")}
+            ${state.members.map((m) => `<option value="${escapeHtml(m.id)}" ${m.id === localDraft.payerId ? "selected" : ""}>${escapeHtml(m.name)}</option>`).join("")}
           </select>
         </div>
       </div>
       <div class="field-group" style="max-width:210px;">
         <label for="billDue">Due Date</label>
-        <input id="billDue" type="date" value="${localDraft.dueDate || ""}" />
+        <input id="billDue" type="date" value="${escapeHtml(localDraft.dueDate || "")}" />
       </div>
       ${localDraft.items
         .map((item, idx) => {
@@ -835,12 +883,12 @@ function renderSplitTab() {
               <div style="display:grid; grid-template-columns: ${showQty ? "1.4fr 0.6fr 0.9fr" : "1.6fr 1fr"}; gap:8px; align-items:end;">
                 <div class="field-group" style="margin-bottom:6px;">
                   <label>Item #${idx + 1}</label>
-                  <input type="text" data-item-name="${idx}" value="${item.name || ""}" placeholder="e.g. Samosa, Cab" />
+                  <input type="text" data-item-name="${idx}" value="${escapeHtml(item.name || "")}" placeholder="e.g. Samosa, Cab" />
                 </div>
-                ${showQty ? `<div class="field-group" style="margin-bottom:6px;"><label>Qty</label><input type="number" min="1" data-item-qty="${idx}" value="${item.qty}" /></div>` : ""}
+                ${showQty ? `<div class="field-group" style="margin-bottom:6px;"><label>Qty</label><input type="number" min="1" data-item-qty="${idx}" value="${Number(item.qty) || 1}" /></div>` : ""}
                 <div class="field-group" style="margin-bottom:6px;">
                   <label>${showQty ? "Rate (\u20B9)" : "Amount (\u20B9)"}</label>
-                  <input type="number" min="0" step="1" data-item-price="${idx}" value="${item.price}" />
+                  <input type="number" min="0" step="1" data-item-price="${idx}" value="${Number(item.price) || 0}" />
                 </div>
               </div>
               <div class="chips" style="margin:6px 0;">
@@ -849,11 +897,11 @@ function renderSplitTab() {
                   .map((m) => {
                     const count = sharesMap[m.id] || 0;
                     const badge = count > 1 ? ` <span class="portion-pill">${count}x</span>` : "";
-                    return `<span class="chip ${count > 0 ? "selected" : ""}" data-toggle-p="${idx}:${m.id}">${m.name}${badge}</span>`;
+                    return `<span class="chip ${count > 0 ? "selected" : ""}" data-toggle-p="${idx}:${escapeHtml(m.id)}">${escapeHtml(m.name)}${badge}</span>`;
                   })
                   .join("")}
               </div>
-              <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.82rem; color:var(--text-secondary);">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; font-size:0.82rem; color:var(--text-secondary);">
                 <span><b>\u20B9${lineTotal}</b> total · <b>\u20B9${perPortion}</b>/portion (${totalPortions}x) · <span style="color:var(--text-muted);">tap again for 2x</span></span>
                 <div style="display:flex; gap:6px;">
                   ${totalPortions > 0 ? `<button type="button" class="btn btn-ghost btn-sm" data-reset-p="${idx}">Reset</button>` : ""}
@@ -884,7 +932,7 @@ function renderSplitTab() {
         ${state.members
           .map((m, i) => {
             const dot = `<span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:${segColors[i % segColors.length]}; margin-right:6px;"></span>`;
-            return `<div style="display:flex; justify-content:space-between; font-size:0.86rem; color:var(--text-secondary); padding:3px 0;"><span>${dot}${m.name}${m.id === localDraft.payerId ? " (paid)" : ""}</span><b>\u20B9${totals[m.id] || 0}</b></div>`;
+            return `<div style="display:flex; justify-content:space-between; font-size:0.86rem; color:var(--text-secondary); padding:3px 0;"><span>${dot}${escapeHtml(m.name)}${m.id === localDraft.payerId ? " (paid)" : ""}</span><b>\u20B9${totals[m.id] || 0}</b></div>`;
           })
           .join("")}
       </div>
@@ -894,7 +942,6 @@ function renderSplitTab() {
 }
 
 function renderDuesTab(currentUserId, isAdmin) {
-  const showAllGroupDues = Boolean(window.__udharShowAllGroupDues);
   const list = isAdmin ? state.debts : state.debts.filter((d) => d.debtorId === currentUserId || d.payerId === currentUserId);
   if (!list.length) return '<div class="line-block" style="color:var(--text-muted);">No dues involving you right now.</div>';
 
@@ -916,7 +963,7 @@ function renderDuesTab(currentUserId, isAdmin) {
           const isPayer = d.payerId === currentUserId;
           const isDebtor = d.debtorId === currentUserId && d.payerId !== currentUserId;
           const upiUri = isDebtor ? buildUpiLink(d) : "";
-          const upiId = isDebtor ? getMemberUpi(d.payerId) : "";
+          const upiId = isDebtor ? (getMemberUpi(d.payerId) || DEMO_UPI_ID) : "";
           const statusText = d.status === "settled" ? "Settled" : d.status === "cash_requested" ? "Cash Requested" : "Pending";
           const cls = d.status === "settled" ? "debt-line" : d.debtorId === currentUserId ? "debt-line open-owe" : d.payerId === currentUserId ? "debt-line open-get" : "debt-line open-other";
 
@@ -924,34 +971,34 @@ function renderDuesTab(currentUserId, isAdmin) {
             <div class="${cls}">
               <div class="debt-top">
                 <div>
-                  <div style="font-weight:700;">${getMemberName(d.debtorId)} → ${getMemberName(d.payerId)}</div>
-                  <div style="font-size:0.8rem; color:var(--text-muted);">${d.title}${d.dueDate ? " · Due " + d.dueDate : ""}</div>
+                  <div style="font-weight:700;">${escapeHtml(getMemberName(d.debtorId))} → ${escapeHtml(getMemberName(d.payerId))}</div>
+                  <div style="font-size:0.8rem; color:var(--text-muted);">${escapeHtml(d.title)}${d.dueDate ? " · Due " + escapeHtml(d.dueDate) : ""}</div>
                 </div>
                 <div>
                   <div class="debt-amount">\u20B9${d.amount}</div>
                   <span class="badge ${d.status}">${statusText}</span>
                 </div>
               </div>
-              <div style="font-size:0.8rem; color:var(--text-secondary); margin-top:6px;">${(d.itemsBreakdown || []).join(" · ")}</div>
+              <div style="font-size:0.8rem; color:var(--text-secondary); margin-top:6px;">${(d.itemsBreakdown || []).map((b) => escapeHtml(b)).join(" · ")}</div>
               ${
                 isDebtor && d.status !== "settled" && (upiUri || d.fixedQrDataUrl)
                   ? `
                     <div class="action-row">
                       ${upiUri ? `<a href="${upiUri}" class="btn btn-primary btn-sm">Pay \u20B9${d.amount} using QR / UPI</a>` : ""}
-                      ${upiId ? `<button type="button" class="btn btn-ghost btn-sm" data-copy-upi="${upiId}">Copy UPI ID</button>` : ""}
+                      ${upiId ? `<button type="button" class="btn btn-ghost btn-sm" data-copy-upi="${escapeHtml(upiId)}">Copy UPI ID</button>` : ""}
                     </div>
                     <div class="qr-line">
-                      ${d.fixedQrDataUrl ? `<img src="${d.fixedQrDataUrl}" alt="Payment QR" />` : `<img data-qr-img="${d.id}" alt="Auto UPI QR" />`}
-                      <div style="font-size:0.8rem; color:var(--text-secondary);">Scan or tap pay link for exact <b>\u20B9${d.amount}</b> to <b>${getMemberName(d.payerId)}</b>.</div>
+                      ${d.fixedQrDataUrl ? `<img src="${d.fixedQrDataUrl}" alt="Payment QR" />` : `<img data-qr-img="${escapeHtml(d.id)}" alt="Auto UPI QR" />`}
+                      <div style="font-size:0.8rem; color:var(--text-secondary);">Scan or tap pay link for exact <b>\u20B9${d.amount}</b> to <b>${escapeHtml(getMemberName(d.payerId))}</b>.</div>
                     </div>
                   `
                   : ""
               }
               <div class="action-row">
-                ${isDebtor && d.status === "pending" ? `<button type="button" class="btn btn-sm" data-req-cash="${d.id}">Pay in Cash</button>` : ""}
-                ${(isPayer || isAdmin) && d.status !== "settled" ? `<button type="button" class="btn btn-ok btn-sm" data-settle-debt="${d.id}">Mark Settled</button>` : ""}
-                ${isPayer && d.status !== "settled" ? `<label class="btn btn-ghost btn-sm" style="cursor:pointer;">Upload QR<input type="file" accept="image/*" data-upload-qr="${d.id}" hidden /></label>` : ""}
-                ${isAdmin ? `<button type="button" class="btn btn-ghost btn-sm" data-del-debt="${d.id}">Delete</button>` : ""}
+                ${isDebtor && d.status === "pending" ? `<button type="button" class="btn btn-sm" data-req-cash="${escapeHtml(d.id)}">Pay in Cash</button>` : ""}
+                ${(isPayer || isAdmin) && d.status !== "settled" ? `<button type="button" class="btn btn-ok btn-sm" data-settle-debt="${escapeHtml(d.id)}">Mark Settled</button>` : ""}
+                ${isPayer && d.status !== "settled" ? `<label class="btn btn-ghost btn-sm" style="cursor:pointer;">Upload QR<input type="file" accept="image/*" data-upload-qr="${escapeHtml(d.id)}" hidden /></label>` : ""}
+                ${isAdmin ? `<button type="button" class="btn btn-ghost btn-sm" data-del-debt="${escapeHtml(d.id)}">Delete</button>` : ""}
               </div>
             </div>
           `;
@@ -961,20 +1008,58 @@ function renderDuesTab(currentUserId, isAdmin) {
   `;
 }
 
+function renderStatementTab(user) {
+  const myEntries = state.debts.filter((d) => d.payerId === user.id || d.debtorId === user.id);
+  return `
+    <div>
+      <div class="section-bar">
+        <h2>My Statement</h2>
+        <span>${myEntries.length} personal entries</span>
+      </div>
+      ${
+        myEntries.length
+          ? myEntries
+              .map((h) => {
+                const iOwe = h.debtorId === user.id && h.payerId !== user.id;
+                const peer = iOwe ? getMemberName(h.payerId) : getMemberName(h.debtorId);
+                return `
+                  <div class="line-block" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+                    <div>
+                      <div style="font-weight:600;">${escapeHtml(h.title || "Shared Bill")}</div>
+                      <div style="font-size:0.78rem; color:var(--text-muted);">${iOwe ? "You Owe " + escapeHtml(peer) : "Owed to You by " + escapeHtml(peer)} · ${escapeHtml(h.createdAt || "Recent")}</div>
+                    </div>
+                    <div style="text-align:right;">
+                      <div style="font-weight:700; color:${iOwe ? "var(--accent)" : "var(--ok)"};">${iOwe ? "-" : "+"}\u20B9${h.amount}</div>
+                      <div style="font-size:0.72rem; color:var(--text-muted);">${h.status === "settled" ? "Settled" : h.status === "cash_requested" ? "Cash Requested" : "Open"}</div>
+                    </div>
+                  </div>
+                `;
+              })
+              .join("")
+          : '<div class="line-block" style="color:var(--text-muted);">No personal debt or split entries yet.</div>'
+      }
+    </div>
+  `;
+}
+
 function renderProfileTab(user) {
   const stats = computeUserInsights(user.id);
   const maxVal = Math.max(stats.paidWholeTotal, stats.receivedFromOthers, stats.currentDebt, 1);
   const history = state.debts.filter((d) => d.payerId === user.id || d.debtorId === user.id).slice(0, 12);
   const hasPfp = Boolean(resolveAvatarSrc(user));
+  const isLight = getThemeMode() === "light";
+  const labelColor = isLight ? "#1e293b" : "#cbd5e1";
+  const trackColor = isLight ? "#e2e8f0" : "#1b222c";
+  const paidBarColor = isLight ? "#0f172a" : "#f1f5f9";
 
   return `
     <div class="line-block">
       <div class="profile-row">
         ${renderAvatar(user)}
         <div>
-          <div style="font-size:1.1rem; font-weight:700;">${user.name}</div>
-          <div style="font-size:0.84rem; color:var(--accent); font-weight:600;">@${user.userId}</div>
-          <div style="font-size:0.78rem; color:var(--text-muted);">${user.email || "Member Account"}</div>
+          <div style="font-size:1.1rem; font-weight:700;">${escapeHtml(user.name)}</div>
+          <div style="font-size:0.84rem; color:var(--accent); font-weight:600;">@${escapeHtml(user.userId)}</div>
+          <div style="font-size:0.78rem; color:var(--text-muted);">${escapeHtml(user.email || "Member Account")}</div>
         </div>
       </div>
 
@@ -991,19 +1076,19 @@ function renderProfileTab(user) {
 
       <div class="field-group">
         <label for="profileNameInput">Display Name</label>
-        <input id="profileNameInput" type="text" value="${user.name}" />
+        <input id="profileNameInput" type="text" value="${escapeHtml(user.name)}" />
       </div>
       <div class="field-group">
         <label for="profileUserIdInput">Unique @userId</label>
-        <input id="profileUserIdInput" type="text" value="${user.userId}" style="text-transform:lowercase;" />
+        <input id="profileUserIdInput" type="text" value="${escapeHtml(user.userId)}" style="text-transform:lowercase;" />
       </div>
       <div class="field-group">
         <label for="profileUpiInput">UPI ID</label>
-        <input id="profileUpiInput" type="text" value="${user.upiId || ""}" placeholder="username@bank" />
+        <input id="profileUpiInput" type="text" value="${escapeHtml(user.upiId || "")}" placeholder="${DEMO_UPI_ID}" />
       </div>
       <div class="field-group">
         <label for="profilePasswordInput">Password</label>
-        <input id="profilePasswordInput" type="text" value="${user.password || defaultPasswordFromEmail(user.email)}" />
+        <input id="profilePasswordInput" type="text" value="${escapeHtml(user.password || defaultPasswordFromEmail(user.email))}" />
       </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
         <button type="button" class="btn btn-primary" id="saveProfileBtn" style="flex:1;">Save Profile</button>
@@ -1022,15 +1107,15 @@ function renderProfileTab(user) {
         <div class="stat-item"><div class="stat-label">Your Debt</div><div class="stat-value owe">\u20B9${stats.currentDebt}</div></div>
       </div>
       <svg viewBox="0 0 360 108" width="100%" role="img" style="display:block; overflow:visible; margin-bottom:18px;">
-        <text x="0" y="16" fill="#cbd5e1" font-size="12" font-weight="600">Paid Whole Bills (\u20B9${stats.paidWholeTotal})</text>
-        <rect x="0" y="22" width="360" height="8" rx="4" fill="#1b222c" />
-        <rect x="0" y="22" width="${Math.max(Math.round((stats.paidWholeTotal / maxVal) * 100) * 3.6, stats.paidWholeTotal > 0 ? 10 : 0)}" height="8" rx="4" fill="#f1f5f9" />
-        <text x="0" y="52" fill="#cbd5e1" font-size="12" font-weight="600">Received From Others (\u20B9${stats.receivedFromOthers} settled · \u20B9${stats.awaitingFromOthers} open)</text>
-        <rect x="0" y="58" width="360" height="8" rx="4" fill="#1b222c" />
+        <text x="0" y="16" fill="${labelColor}" font-size="12" font-weight="600">Paid Whole Bills (\u20B9${stats.paidWholeTotal})</text>
+        <rect x="0" y="22" width="360" height="8" rx="4" fill="${trackColor}" />
+        <rect x="0" y="22" width="${Math.max(Math.round((stats.paidWholeTotal / maxVal) * 100) * 3.6, stats.paidWholeTotal > 0 ? 10 : 0)}" height="8" rx="4" fill="${paidBarColor}" />
+        <text x="0" y="52" fill="${labelColor}" font-size="12" font-weight="600">Received From Others (\u20B9${stats.receivedFromOthers} settled · \u20B9${stats.awaitingFromOthers} open)</text>
+        <rect x="0" y="58" width="360" height="8" rx="4" fill="${trackColor}" />
         <rect x="0" y="58" width="${Math.max(Math.round((stats.receivedFromOthers / maxVal) * 100) * 3.6, stats.receivedFromOthers > 0 ? 10 : 0)}" height="8" rx="4" fill="#10b981" />
-        <text x="0" y="88" fill="#cbd5e1" font-size="12" font-weight="600">Your Active Debt (\u20B9${stats.currentDebt})</text>
-        <rect x="0" y="94" width="360" height="8" rx="4" fill="#1b222c" />
-        <rect x="0" y="94" width="${Math.max(Math.round((stats.currentDebt / maxVal) * 100) * 3.6, stats.currentDebt > 0 ? 10 : 0)}" height="8" rx="4" fill="#ec4899" />
+        <text x="0" y="88" fill="${labelColor}" font-size="12" font-weight="600">Your Active Debt (\u20B9${stats.currentDebt})</text>
+        <rect x="0" y="94" width="360" height="8" rx="4" fill="${trackColor}" />
+        <rect x="0" y="94" width="${Math.max(Math.round((stats.currentDebt / maxVal) * 100) * 3.6, stats.currentDebt > 0 ? 10 : 0)}" height="8" rx="4" fill="#ef4444" />
       </svg>
 
       <div class="section-bar" style="margin-top:8px;">
@@ -1046,8 +1131,8 @@ function renderProfileTab(user) {
                 return `
                   <div class="history-item">
                     <div>
-                      <div style="font-weight:600;">${h.title}</div>
-                      <div style="font-size:0.76rem; color:var(--text-muted);">${incoming ? "From " + peer : "To " + peer} · ${h.createdAt || "Recent"}</div>
+                      <div style="font-weight:600;">${escapeHtml(h.title)}</div>
+                      <div style="font-size:0.76rem; color:var(--text-muted);">${incoming ? "From " + escapeHtml(peer) : "To " + escapeHtml(peer)} · ${escapeHtml(h.createdAt || "Recent")}</div>
                     </div>
                     <div style="text-align:right;">
                       <div style="font-weight:700; color:${incoming ? "var(--ok)" : "var(--accent)"};">${incoming ? "+" : "-"}\u20B9${h.amount}</div>
@@ -1069,12 +1154,12 @@ function renderSettingsTab(activeUser, isAdmin) {
     <div>
       <div class="section-bar">
         <h2>UPI ID</h2>
-        <span>@${activeUser.userId}</span>
+        <span>@${escapeHtml(activeUser.userId)}</span>
       </div>
       <div class="line-block">
         <div class="field-group">
           <label for="settingsUpiInput">Your UPI ID (for receiving payments)</label>
-          <input id="settingsUpiInput" type="text" value="${activeUser.upiId || ""}" placeholder="yourname@okaxis" />
+          <input id="settingsUpiInput" type="text" value="${escapeHtml(activeUser.upiId || "")}" placeholder="${DEMO_UPI_ID}" />
         </div>
         <button type="button" class="btn btn-primary btn-sm" id="saveSettingsUpiBtn" style="width:auto;">Save UPI ID</button>
       </div>
@@ -1088,9 +1173,9 @@ function renderSettingsTab(activeUser, isAdmin) {
           ${state.members
             .map(
               (m) =>
-                `<span class="chip ${m.id === activeUser.id ? "selected" : ""}">${m.name} (@${m.userId})${
+                `<span class="chip ${m.id === activeUser.id ? "selected" : ""}">${escapeHtml(m.name)} (@${escapeHtml(m.userId)})${
                   isAdmin && m.id !== activeUser.id
-                    ? `<button type="button" class="btn-ghost" style="border:none; color:inherit; padding:0 2px; cursor:pointer;" data-rm-member="${m.id}">×</button>`
+                    ? `<button type="button" class="btn-ghost" style="border:none; color:inherit; padding:0 2px; cursor:pointer;" data-rm-member="${escapeHtml(m.id)}">×</button>`
                     : ""
                 }</span>`
             )
@@ -1110,7 +1195,7 @@ function renderSettingsTab(activeUser, isAdmin) {
           ? `
             <div class="section-bar">
               <h2>Room Sync &amp; Security</h2>
-              <span>${syncMode === "cloud" ? (lastSyncError || "Cloud Live") : "Local Only"}</span>
+              <span>${state.session.isDemo ? "Local Demo" : syncMode === "cloud" ? (lastSyncError || "Cloud Live") : "Local Only"}</span>
             </div>
             <div class="line-block">
               <div class="action-row" style="margin-top:0; margin-bottom:12px;">
@@ -1119,11 +1204,11 @@ function renderSettingsTab(activeUser, isAdmin) {
               </div>
               <div class="field-group">
                 <label for="syncRoomInput">Room ID</label>
-                <input id="syncRoomInput" type="text" value="${state.groupCode || "hostel-circle"}" />
+                <input id="syncRoomInput" type="text" value="${escapeHtml(state.groupCode || "hostel-circle")}" />
               </div>
               <div class="grid-2">
-                <div class="field-group"><label for="syncApiKeyInput">API Key</label><input id="syncApiKeyInput" type="text" value="${cfg?.apiKey || ""}" /></div>
-                <div class="field-group"><label for="syncProjectIdInput">Project ID</label><input id="syncProjectIdInput" type="text" value="${cfg?.projectId || ""}" /></div>
+                <div class="field-group"><label for="syncApiKeyInput">API Key</label><input id="syncApiKeyInput" type="text" value="${escapeHtml(cfg?.apiKey || "")}" /></div>
+                <div class="field-group"><label for="syncProjectIdInput">Project ID</label><input id="syncProjectIdInput" type="text" value="${escapeHtml(cfg?.projectId || "")}" /></div>
               </div>
               <div class="action-row">
                 <button type="button" class="btn btn-sm" id="saveSyncBtn">Save Sync</button>
@@ -1136,7 +1221,33 @@ function renderSettingsTab(activeUser, isAdmin) {
     </div>
   `;
 }
+
+function renderBottomBar(activeTab, pendingCount) {
+  const items = [
+    { id: "split", label: "Split", icon: "✂", badge: 0 },
+    { id: "dues", label: "Dues", icon: "₹", badge: pendingCount },
+    { id: "statement", label: "Statement", icon: "≡", badge: 0 },
+    { id: "profile", label: "Profile", icon: "○", badge: 0 },
+  ];
+  return `
+    <nav class="bottom-nav" aria-label="Bottom Navigation">
+      ${items
+        .map(
+          (it) => `
+            <button type="button" class="bnav-btn ${activeTab === it.id ? "active" : ""}" data-nav="${it.id}">
+              ${it.badge > 0 ? `<span class="bnav-badge">${it.badge}</span>` : ""}
+              <span class="bnav-icon">${it.icon}</span>
+              <span>${it.label}</span>
+            </button>
+          `
+        )
+        .join("")}
+    </nav>
+  `;
+}
+
 function render() {
+  applyThemeMode(getThemeMode());
   syncActiveSessionWithMembers();
   const root = document.getElementById("app");
   if (!state.session.loggedIn) {
@@ -1157,15 +1268,20 @@ function render() {
   const isAdmin = activeUser.role === "admin" && isAdminUnlocked();
   const visibleDebts = isAdmin ? state.debts : state.debts.filter((d) => d.debtorId === activeUser.id || d.payerId === activeUser.id);
   const openDebts = visibleDebts.filter((d) => d.status !== "settled");
+  const myPendingCount = state.debts.filter((d) => d.status !== "settled" && d.debtorId === activeUser.id).length;
   const myOwe = openDebts.filter((d) => d.debtorId === activeUser.id).reduce((s, d) => s + d.amount, 0);
   const owedToMe = openDebts.filter((d) => d.payerId === activeUser.id).reduce((s, d) => s + d.amount, 0);
 
-  const tabContent = {
-    split: () => renderSplitTab(),
-    dues: () => renderDuesTab(activeUser.id, isAdmin),
-    profile: () => renderProfileTab(activeUser),
-    settings: () => renderSettingsTab(activeUser, isAdmin),
-  }[state.activeTab]?.() || "";
+  const tabContent =
+    {
+      split: () => renderSplitTab(),
+      dues: () => renderDuesTab(activeUser.id, isAdmin),
+      statement: () => renderStatementTab(activeUser),
+      profile: () => renderProfileTab(activeUser),
+      settings: () => renderSettingsTab(activeUser, isAdmin),
+    }[state.activeTab]?.() || renderSplitTab();
+
+  const toggleLabel = getThemeMode() === "light" ? "Dark" : "Light";
 
   root.innerHTML = `
     <header class="app-header">
@@ -1174,13 +1290,14 @@ function render() {
           <span class="brand-glyph">U</span>
           <div>
             <div class="brand-name">Udhar</div>
-            <div class="brand-meta">@${activeUser.userId}</div>
+            <div class="brand-meta">@${escapeHtml(activeUser.userId)}</div>
           </div>
         </div>
         <nav class="desktop-nav">
           ${TABS.map((t) => `<button type="button" class="nav-link ${state.activeTab === t.id ? "active" : ""}" data-nav="${t.id}">${t.label}${t.id === "dues" ? ` (${openDebts.length})` : ""}</button>`).join("")}
         </nav>
         <div class="header-controls">
+          <button type="button" class="theme-toggle-btn" id="themeToggleBtn" aria-label="Toggle color theme">${toggleLabel}</button>
           <button type="button" class="btn btn-ghost btn-sm" id="signOutBtn">Log Out</button>
           <button type="button" class="hamburger-btn" id="hamburgerBtn" aria-label="Toggle menu">${menuOpen ? "✕" : "☰"}</button>
         </div>
@@ -1193,8 +1310,8 @@ function render() {
         <div class="profile-row" style="border:none; padding:0; margin:0; gap:10px;">
           ${renderAvatar(activeUser)}
           <div>
-            <div style="font-weight:700;">${activeUser.name}</div>
-            <div style="font-size:0.78rem; color:var(--text-muted);">@${activeUser.userId}</div>
+            <div style="font-weight:700;">${escapeHtml(activeUser.name)}</div>
+            <div style="font-size:0.78rem; color:var(--text-muted);">@${escapeHtml(activeUser.userId)}</div>
           </div>
         </div>
         <button type="button" class="hamburger-btn" id="closeDrawerBtn">✕</button>
@@ -1204,30 +1321,36 @@ function render() {
 
     <main class="flow-wrap">
       ${(() => {
-    const myAlerts = getUserUnreadAlerts(activeUser.id);
-    const alertBanner = myAlerts.length
-      ? `<div class="subtle-notice" style="border-left-color:var(--ok);">
-          <div>
-            <div style="font-size:0.74rem; font-weight:700; color:var(--ok); text-transform:uppercase; letter-spacing:0.04em;">Personal Alert (${myAlerts.length})</div>
-            <div>${myAlerts[0].text}</div>
-          </div>
-          <div style="display:flex; gap:6px; flex-shrink:0;">
-            <button type="button" class="btn btn-sm" id="openMyAlertBtn">View</button>
-            <button type="button" class="btn btn-ghost btn-sm" id="dismissUserAlertsBtn">✕</button>
-          </div>
-        </div>`
-      : "";
-    const toastBanner = subtleAlertText
-      ? `<div class="subtle-notice"><span>${subtleAlertText}</span><button type="button" class="btn btn-ghost btn-sm" id="dismissNoticeBtn">✕</button></div>`
-      : "";
-    return alertBanner + toastBanner;
-  })()}
-      ${state.activeTab === "dues" ? `<div class="summary-strip">
-        <div class="stat-item"><div class="stat-label">You Owe</div><div class="stat-value owe">\u20B9${round2(myOwe)}</div></div>
-        <div class="stat-item" style="text-align:right;"><div class="stat-label">Owed to You</div><div class="stat-value get">\u20B9${round2(owedToMe)}</div></div>
-      </div>` : ""}
+        const myAlerts = getUserUnreadAlerts(activeUser.id);
+        const alertBanner = myAlerts.length
+          ? `<div class="subtle-notice" style="border-left-color:var(--ok);">
+              <div>
+                <div style="font-size:0.74rem; font-weight:700; color:var(--ok); text-transform:uppercase; letter-spacing:0.04em;">Personal Alert (${myAlerts.length})</div>
+                <div>${escapeHtml(myAlerts[0].text)}</div>
+              </div>
+              <div style="display:flex; gap:6px; flex-shrink:0;">
+                <button type="button" class="btn btn-sm" id="openMyAlertBtn">View</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="dismissUserAlertsBtn">✕</button>
+              </div>
+            </div>`
+          : "";
+        const toastBanner = subtleAlertText
+          ? `<div class="subtle-notice"><span>${escapeHtml(subtleAlertText)}</span><button type="button" class="btn btn-ghost btn-sm" id="dismissNoticeBtn">✕</button></div>`
+          : "";
+        return alertBanner + toastBanner;
+      })()}
+      ${
+        state.activeTab === "dues"
+          ? `<div class="summary-strip">
+              <div class="stat-item"><div class="stat-label">You Owe</div><div class="stat-value owe">\u20B9${round2(myOwe)}</div></div>
+              <div class="stat-item" style="text-align:right;"><div class="stat-label">Owed to You</div><div class="stat-value get">\u20B9${round2(owedToMe)}</div></div>
+            </div>`
+          : ""
+      }
       ${tabContent}
     </main>
+
+    ${renderBottomBar(state.activeTab, myPendingCount)}
   `;
 
   bindMainEvents(activeUser);
@@ -1241,6 +1364,10 @@ function bindAuthEvents() {
       saveLocalOnly();
       render();
     });
+  });
+
+  document.getElementById("localDemoBtn")?.addEventListener("click", () => {
+    enterLocalDemoSession();
   });
 
   document.getElementById("memberLoginBtn")?.addEventListener("click", async () => {
@@ -1263,6 +1390,27 @@ function bindAuthEvents() {
     try {
       await refreshFromCloudOnce();
       let member = state.members.find((m) => (m.email || "").trim().toLowerCase() === email);
+
+      if (!member && cloudDb) {
+        try {
+          const userSnap = await getDoc(doc(cloudDb, "udhar_users", email));
+          if (userSnap.exists()) {
+            const uData = userSnap.data() || {};
+            member = makeMemberRecord({
+              id: uData.id,
+              userId: uData.userId || handle,
+              name: uData.name || defPwd.charAt(0).toUpperCase() + defPwd.slice(1),
+              email,
+              password,
+              role: email === ADMIN_EMAIL ? "admin" : (uData.role || "member"),
+              upiId: uData.upiId || "",
+              avatarDataUrl: uData.avatarDataUrl || "",
+            });
+            if (uData.passwordHash) member.passwordHash = uData.passwordHash;
+            state.members.push(member);
+          }
+        } catch {}
+      }
 
       if (member) {
         const matchesStored = member.passwordHash
@@ -1293,7 +1441,7 @@ function bindAuthEvents() {
         state.members.push(member);
       }
 
-      state.session = { loggedIn: true, userId: member.id, role: member.role, pendingEmail: email, pendingName: handle, pendingRole: member.role };
+      state.session = { loggedIn: true, userId: member.id, role: member.role, isDemo: false, pendingEmail: email, pendingName: handle, pendingRole: member.role };
       localDraft = loadUserDraft(member.id, state.members);
       saveState();
       await syncUserRecordsToFirestore(member);
@@ -1317,9 +1465,10 @@ function bindAuthEvents() {
     state.members = enforceAdminEmail(state.members);
     const admin = state.members.find((m) => m.role === "admin");
 
-    state.session = { loggedIn: true, userId: admin.id, role: "admin", pendingEmail: "", pendingName: "", pendingRole: "admin" };
+    state.session = { loggedIn: true, userId: admin.id, role: "admin", isDemo: false, pendingEmail: "", pendingName: "", pendingRole: "admin" };
     localDraft = loadUserDraft(admin.id, state.members);
     saveState();
+    await syncUserRecordsToFirestore(admin);
     render();
   });
 }
@@ -1337,6 +1486,13 @@ function bindMainEvents(activeUser) {
     const t = e.target instanceof Element ? e.target : null;
     if (!t) return;
     const me = currentUser();
+
+    if (t.closest("#themeToggleBtn")) {
+      e.preventDefault();
+      const next = getThemeMode() === "light" ? "dark" : "light";
+      applyThemeMode(next);
+      return render();
+    }
 
     if (t.closest("#hamburgerBtn")) {
       menuOpen = !menuOpen;
@@ -1359,7 +1515,9 @@ function bindMainEvents(activeUser) {
       state.activeTab = nav.getAttribute("data-nav");
       saveLocalOnly();
       render();
-      refreshFromCloudOnce().then(() => render());
+      if (!state.session.isDemo) {
+        refreshFromCloudOnce().then(() => render());
+      }
       return;
     }
 
@@ -1514,7 +1672,10 @@ function bindMainEvents(activeUser) {
       me.avatarDataUrl = "";
       me.avatarUrl = "";
       me.updatedAt = Date.now();
-      return persistAndSync("Removed profile photo");
+      saveState();
+      syncUserRecordsToFirestore(me).catch(() => {});
+      notify("Removed profile photo");
+      return render();
     }
 
     if (t.closest("#saveProfileBtn")) {
@@ -1531,13 +1692,19 @@ function bindMainEvents(activeUser) {
       me.upiId = upiVal;
       if (pwdVal) me.passwordHash = hashSecret(pwdVal);
       me.updatedAt = Date.now();
-      return persistAndSync("Profile saved");
+      saveState();
+      syncUserRecordsToFirestore(me).catch(() => {});
+      notify("Profile saved");
+      return render();
     }
 
     if (t.closest("#saveSettingsUpiBtn")) {
       me.upiId = (document.getElementById("settingsUpiInput")?.value || "").trim();
       me.updatedAt = Date.now();
-      return persistAndSync("UPI ID saved");
+      saveState();
+      syncUserRecordsToFirestore(me).catch(() => {});
+      notify("UPI ID saved");
+      return render();
     }
 
     if (t.closest("#addMemberBtn")) {
@@ -1548,9 +1715,13 @@ function bindMainEvents(activeUser) {
       let handle = base;
       let n = 2;
       while (state.members.some((m) => sanitizeHandle(m.userId) === handle)) handle = base + n++;
-      state.members.push(makeMemberRecord({ userId: handle, name: rawName, password: handle }));
+      const added = makeMemberRecord({ userId: handle, name: rawName, password: handle });
+      state.members.push(added);
       if (inp) inp.value = "";
-      return persistAndSync(`Added ${rawName}`);
+      saveState();
+      syncUserRecordsToFirestore(added).catch(() => {});
+      notify(`Added ${rawName}`);
+      return render();
     }
 
     const rmMem = t.closest("[data-rm-member]");
@@ -1663,12 +1834,8 @@ function bindMainEvents(activeUser) {
         }
         me.avatarDataUrl = dataUrl;
         me.updatedAt = Date.now();
-        saveLocalOnly();
-        if (cloudDocRef && syncMode === "cloud") {
-          await setDoc(cloudDocRef, { members: state.members, updatedAt: Date.now() }, { merge: true }).catch((err) => {
-            lastSyncError = err?.code || escapeHtml(err?.message) || "PFP sync issue";
-          });
-        }
+        saveState();
+        await syncUserRecordsToFirestore(me).catch(() => {});
         notify("Profile photo updated");
       } catch {
         window.alert("Could not read that image. Try another photo.");
@@ -1697,19 +1864,19 @@ function bindMainEvents(activeUser) {
   root.addEventListener("change", root._change);
 }
 
-
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && cloudDocRef && syncMode === "cloud") {
+  if (document.visibilityState === "visible" && cloudDocRef && syncMode === "cloud" && !state.session.isDemo) {
     refreshFromCloudOnce().then(() => render());
   }
 });
 
 window.addEventListener("focus", () => {
-  if (cloudDocRef && syncMode === "cloud") {
+  if (cloudDocRef && syncMode === "cloud" && !state.session.isDemo) {
     refreshFromCloudOnce().then(() => render());
   }
 });
 
+applyThemeMode(getThemeMode());
 initCloudSync();
 render();
 
@@ -1717,1311 +1884,4 @@ if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
     navigator.serviceWorker.register("/udhar-app/sw.js").catch(() => {});
   });
-}
-
-
-function initPortionClickAndFastSync() {
-  const portionCounts = new Map();
-
-  function getPortionCount(memberId) {
-    return portionCounts.get(memberId) || 0;
-  }
-
-  function bumpPortionCount(memberId) {
-    const next = getPortionCount(memberId) + 1;
-    portionCounts.set(memberId, next);
-    return next;
-  }
-
-  function computePortionDebt(unitPrice, count) {
-    const price = Number(unitPrice) || 0;
-    const portions = Math.max(0, Number(count) || 0);
-    return typeof round2 === "function" ? round2(price * portions) : Number((price * portions).toFixed(2));
-  }
-
-  async function syncIndividualDoc(userObj) {
-    try {
-      if (!userObj || !userObj.id) return;
-      if (typeof db !== "undefined" && typeof doc !== "undefined" && typeof setDoc !== "undefined") {
-        const userDebts = Array.isArray(state?.debts)
-          ? state.debts.filter((d) => d && (d.payerId === userObj.id || d.debtorId === userObj.id))
-          : [];
-        await setDoc(
-          doc(db, "udhar_individual", String(userObj.id)),
-          {
-            userId: userObj.id,
-            handle: userObj.handle || userObj.userId || "",
-            name: userObj.name || "",
-            groupId: state?.groupId || state?.activeGroup || "hostel-circle",
-            roomId: state?.roomId || "main-room",
-            debts: userDebts,
-            updatedAt: Date.now()
-          },
-          { merge: true }
-        );
-      }
-    } catch {}
-  }
-
-  // Expose helpers cleanly on window for UI handlers & debugging
-  window.udharPortions = {
-    get: getPortionCount,
-    bump: bumpPortionCount,
-    clear: () => portionCounts.clear(),
-    calc: computePortionDebt,
-    syncIndividual: syncIndividualDoc
-  };
-
-  // Purge orphaned debts directly on state without reassigning const saveLocalOnly
-  if (typeof purgeOrphanedDebtsForRemovedMembers === "function") {
-    purgeOrphanedDebtsForRemovedMembers();
-  }
-
-  // 1-second auto-sync & session guard interval
-  if (!window.__udharOneSecSyncInterval) {
-    window.__udharOneSecSyncInterval = setInterval(() => {
-      try {
-        if (typeof syncActiveSessionWithMembers === "function") {
-          syncActiveSessionWithMembers();
-        }
-        if (typeof state !== "undefined" && state && state.session && state.session.loggedIn) {
-          const activeMember = Array.isArray(state.members)
-            ? state.members.find((m) => m && m.id === state.session.userId)
-            : null;
-          if (activeMember) {
-            syncIndividualDoc(activeMember);
-          }
-        }
-        if (typeof pullLatestState === "function" && navigator.onLine) {
-          pullLatestState().catch(() => {});
-        }
-      } catch {}
-    }, 1000);
-  }
-}
-
-if (typeof window !== "undefined") {
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", initPortionClickAndFastSync, { once: true });
-  } else {
-    initPortionClickAndFastSync();
-  }
-}
-
-
-function initBottomNavAndStatement() {
-  if (document.getElementById("udharBottomNavStyle")) return;
-
-  const style = document.createElement("style");
-  style.id = "udharBottomNavStyle";
-  style.textContent = `
-    .udhar-bottom-nav {
-      position: fixed;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      z-index: 45;
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      background: rgba(18, 18, 18, 0.96);
-      backdrop-filter: blur(12px);
-      border-top: 1px solid #283241;
-      padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
-    }
-    .udhar-bnav-btn {
-      appearance: none;
-      border: 0;
-      background: transparent;
-      color: #94a3b8;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 3px;
-      padding: 6px 4px;
-      border-radius: 10px;
-      font-size: 0.72rem;
-      font-weight: 600;
-      cursor: pointer;
-      position: relative;
-    }
-    .udhar-bnav-btn.active {
-      color: #ec4899;
-      background: rgba(16, 185, 129, 0.14);
-    }
-    .udhar-bnav-badge {
-      position: absolute;
-      top: 3px;
-      right: 18%;
-      min-width: 16px;
-      height: 16px;
-      padding: 0 4px;
-      border-radius: 999px;
-      background: #ec4899;
-      color: #fff;
-      font-size: 0.65rem;
-      font-weight: 700;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-    }
-    .udhar-statement-summary {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 8px;
-      margin-bottom: 14px;
-    }
-    .udhar-stmt-card {
-      background: #181c24;
-      border: 1px solid #283241;
-      border-radius: 12px;
-      padding: 10px;
-    }
-    .udhar-stmt-label {
-      font-size: 0.72rem;
-      color: #94a3b8;
-      margin-bottom: 4px;
-    }
-    .udhar-stmt-val {
-      font-size: 1rem;
-      font-weight: 700;
-    }
-  `;
-  document.head.appendChild(style);
-
-  function renderStatementView() {
-    const uid = state?.session?.userId;
-    const debts = Array.isArray(state?.debts) ? state.debts : [];
-    const insights = typeof computeUserInsights === "function"
-      ? computeUserInsights(uid)
-      : { paidWholeTotal: 0, receivedFromOthers: 0, awaitingFromOthers: 0, currentDebt: 0 };
-
-    const fmt = (n) => (typeof formatRupees === "function" ? formatRupees(n) : String(Math.round((Number(n) || 0) * 100) / 100));
-    const net = fmt((insights.awaitingFromOthers || 0) - (insights.currentDebt || 0));
-
-    return `
-      <div>
-        <div class="section-bar">
-          <h2>Account Statement</h2>
-          <span style="font-size:0.78rem; color:#94a3b8;">${debts.length} entries</span>
-        </div>
-
-        <div class="udhar-statement-summary">
-          <div class="udhar-stmt-card">
-            <div class="udhar-stmt-label">Paid Whole Bill</div>
-            <div class="udhar-stmt-val" style="color:#10b981;">₹${fmt(insights.paidWholeTotal)}</div>
-          </div>
-          <div class="udhar-stmt-card">
-            <div class="udhar-stmt-label">You Owe (Debt)</div>
-            <div class="udhar-stmt-val" style="color:#ec4899;">₹${fmt(insights.currentDebt)}</div>
-          </div>
-          <div class="udhar-stmt-card">
-            <div class="udhar-stmt-label">Net Position</div>
-            <div class="udhar-stmt-val" style="color:#f8fafc;">₹${net}</div>
-          </div>
-        </div>
-
-        ${debts.length
-          ? debts.map((d) => {
-              const payerName = typeof getMemberName === "function" ? getMemberName(d.payerId) : d.payerId;
-              const debtorName = typeof getMemberName === "function" ? getMemberName(d.debtorId) : d.debtorId;
-              const isSettled = d.status === "settled";
-              const tagColor = isSettled ? "#10b981" : d.debtorId === uid ? "#ec4899" : "#38bdf8";
-              return `
-                <div class="line-block" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-                  <div>
-                    <div style="font-weight:600; font-size:0.9rem;">${escapeHtml(d.title || "Shared Bill")}</div>
-                    <div style="font-size:0.78rem; color:#94a3b8;">${escapeHtml(debtorName)} → ${escapeHtml(payerName)} · ${escapeHtml(d.createdAt || "")}</div>
-                  </div>
-                  <div style="text-align:right;">
-                    <div style="font-weight:700; color:${tagColor};">₹${fmt(d.amount)}</div>
-                    <div style="font-size:0.72rem; color:#94a3b8;">${isSettled ? "Settled" : "Pending"}</div>
-                  </div>
-                </div>
-              `;
-            }).join("")
-          : `<div class="line-block" style="color:#94a3b8; font-size:0.86rem;">No bills or debts recorded yet.</div>`
-        }
-      </div>
-    `;
-  }
-
-  function syncBottomNav() {
-    if (typeof state === "undefined" || !state || !state.session || !state.session.loggedIn) {
-      document.getElementById("udharBottomNav")?.remove();
-      return;
-    }
-
-    const activeTab = state.activeTab || "split";
-    const appEl = document.getElementById("app");
-    if (appEl && activeTab === "statement") {
-      const mainContainer = appEl.querySelector("main") || appEl.querySelector(".tab-panel") || appEl;
-      if (mainContainer && !mainContainer.querySelector("[data-udhar-statement]")) {
-        mainContainer.innerHTML = `<div data-udhar-statement="1" style="padding-bottom:76px;">${renderStatementView()}</div>`;
-      }
-    }
-
-    const pendingCount = Array.isArray(state.debts) && state.session.userId
-      ? state.debts.filter((d) => d && d.status !== "settled" && d.debtorId === state.session.userId).length
-      : 0;
-
-    let nav = document.getElementById("udharBottomNav");
-    if (!nav) {
-      nav = document.createElement("nav");
-      nav.id = "udharBottomNav";
-      nav.className = "udhar-bottom-nav";
-      nav.setAttribute("aria-label", "Bottom Navigation");
-      document.body.appendChild(nav);
-
-      nav.addEventListener("click", (e) => {
-        const btn = e.target.closest("[data-bnav]");
-        if (!btn) return;
-        const nextTab = btn.getAttribute("data-bnav");
-        if (!nextTab) return;
-        if (typeof menuOpen !== "undefined") menuOpen = false;
-        state.activeTab = nextTab;
-        if (typeof saveLocalOnly === "function") saveLocalOnly();
-        if (typeof render === "function") render();
-      });
-    }
-
-    const items = [
-      { id: "split", label: "Split", icon: "✂", badge: 0 },
-      { id: "dues", label: "Dues", icon: "₹", badge: pendingCount },
-      { id: "statement", label: "Statement", icon: "≡", badge: 0 },
-      { id: "profile", label: "Profile", icon: "○", badge: 0 },
-    ];
-
-    nav.innerHTML = items.map((it) => `
-      <button type="button" class="udhar-bnav-btn ${activeTab === it.id ? "active" : ""}" data-bnav="${it.id}">
-        ${it.badge > 0 ? `<span class="udhar-bnav-badge">${it.badge}</span>` : ""}
-        <span style="font-size:1rem; line-height:1;">${it.icon}</span>
-        <span>${it.label}</span>
-      </button>
-    `).join("");
-  }
-
-  if (typeof render === "function" && !window.__udharBottomNavWrapped) {
-    window.__udharBottomNavWrapped = true;
-    const origRender = render;
-    render = function wrappedRender(...args) {
-      const res = origRender.apply(this, args);
-      syncBottomNav();
-      return res;
-    };
-  }
-
-  syncBottomNav();
-}
-
-if (typeof window !== "undefined") {
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", initBottomNavAndStatement, { once: true });
-  } else {
-    initBottomNavAndStatement();
-  }
-}
-
-
-function initThemeDemoAndUpiExample() {
-  const THEME_KEY = "udhar_theme_mode_v1";
-  const DEMO_UPI_ID = "9408719207@ybl";
-
-  function applyThemeMode(mode) {
-    const cleanMode = mode === "light" ? "light" : "dark";
-    document.documentElement.setAttribute("data-theme", cleanMode);
-    document.body.setAttribute("data-theme", cleanMode);
-    try {
-      localStorage.setItem(THEME_KEY, cleanMode);
-    } catch {}
-
-    let styleEl = document.getElementById("udharLightThemeStyle");
-    if (!styleEl) {
-      styleEl = document.createElement("style");
-      styleEl.id = "udharLightThemeStyle";
-      styleEl.textContent = `
-        html[data-theme="light"], body[data-theme="light"] {
-          --bg-canvas: #f3f6f4 !important;
-          --bg-surface: #ffffff !important;
-          --bg-card: #ffffff !important;
-          --bg-elevated: #eef3f0 !important;
-          --text-primary: #0f172a !important;
-          --text-secondary: #334155 !important;
-          --text-muted: #64748b !important;
-          --border: #d8e2dc !important;
-          --border-strong: #cbd5e1 !important;
-          --accent: #15803d !important;
-          background-color: #f3f6f4 !important;
-          color: #0f172a !important;
-        }
-        body[data-theme="light"] header,
-        body[data-theme="light"] .topbar,
-        body[data-theme="light"] .app-header,
-        body[data-theme="light"] #app > div > header,
-        body[data-theme="light"] #app > header {
-          background: #ffffff !important;
-          color: #0f172a !important;
-          border-bottom: 1px solid #d8e2dc !important;
-        }
-        body[data-theme="light"] header *,
-        body[data-theme="light"] .topbar *,
-        body[data-theme="light"] .app-header * {
-          color: #0f172a !important;
-        }
-        body[data-theme="light"] #hamburgerBtn,
-        body[data-theme="light"] #signOutBtn,
-        body[data-theme="light"] .udhar-hdr-toggle {
-          background: #eef3f0 !important;
-          color: #0f172a !important;
-          border: 1px solid #cbd5e1 !important;
-        }
-        body[data-theme="light"] label {
-          color: #334155 !important;
-          font-weight: 600 !important;
-        }
-        body[data-theme="light"] .preset-pill,
-        body[data-theme="light"] .chip,
-        body[data-theme="light"] .btn-ghost {
-          background: #ffffff !important;
-          color: #1e293b !important;
-          border: 1px solid #cbd5e1 !important;
-        }
-        body[data-theme="light"] .preset-pill.active,
-        body[data-theme="light"] .chip.selected,
-        body[data-theme="light"] .btn-primary {
-          background: #15803d !important;
-          color: #ffffff !important;
-          border-color: #15803d !important;
-        }
-        body[data-theme="light"] .line-block,
-        body[data-theme="light"] .card,
-        body[data-theme="light"] .panel {
-          background: #ffffff !important;
-          color: #0f172a !important;
-          border: 1px solid #d8e2dc !important;
-          box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
-        }
-        body[data-theme="light"] input,
-        body[data-theme="light"] select,
-        body[data-theme="light"] textarea {
-          background: #f8faf9 !important;
-          color: #0f172a !important;
-          border: 1px solid #cbd5e1 !important;
-        }
-        body[data-theme="light"] .udhar-bottom-nav {
-          background: rgba(255, 255, 255, 0.98) !important;
-          border-top: 1px solid #d8e2dc !important;
-        }
-        body[data-theme="light"] .udhar-bnav-btn {
-          color: #475569 !important;
-        }
-        body[data-theme="light"] .udhar-bnav-btn.active {
-          color: #15803d !important;
-          background: rgba(21, 128, 61, 0.12) !important;
-        }
-        body[data-theme="light"] .udhar-bnav-badge {
-          background: #15803d !important;
-        }
-        .udhar-theme-toggle-btn {
-          appearance: none;
-          border: 1px solid #334155;
-          background: rgba(30, 41, 59, 0.85);
-          color: #f8fafc;
-          border-radius: 999px;
-          padding: 5px 10px;
-          font-size: 0.74rem;
-          font-weight: 600;
-          cursor: pointer;
-          line-height: 1.2;
-        }
-        body[data-theme="light"] .udhar-theme-toggle-btn {
-          border-color: #cbd5e1;
-          background: #e2e8f0;
-          color: #0f172a;
-        }
-        .udhar-demo-btn {
-          appearance: none;
-          width: 100%;
-          margin-top: 8px;
-          padding: 10px 12px;
-          border-radius: 10px;
-          border: 1px dashed #ec4899;
-          background: rgba(236, 72, 153, 0.08);
-          color: #ec4899;
-          font-size: 0.85rem;
-          font-weight: 700;
-          cursor: pointer;
-        }
-      `;
-      document.head.appendChild(styleEl);
-    }
-
-    const btn = document.getElementById("udharThemeToggleBtn");
-    if (btn) {
-      btn.textContent = cleanMode === "light" ? "Dark" : "Light";
-      btn.setAttribute("aria-label", cleanMode === "light" ? "Switch to dark theme" : "Switch to light theme");
-    }
-  }
-
-  function ensureHeaderThemeToggle() {
-    const appEl = document.getElementById("app");
-    if (!appEl) return;
-    const header =
-      appEl.querySelector("header") ||
-      appEl.querySelector(".topbar") ||
-      appEl.querySelector(".app-header") ||
-      appEl.firstElementChild;
-    if (!header || header.querySelector("#udharThemeToggleBtn")) return;
-
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.id = "udharThemeToggleBtn";
-    btn.className = "udhar-theme-toggle-btn";
-    btn.style.marginLeft = "auto";
-    btn.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const current = document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
-      applyThemeMode(current === "light" ? "dark" : "light");
-    });
-
-    header.appendChild(btn);
-    const saved = (() => {
-      try {
-        return localStorage.getItem(THEME_KEY) || "dark";
-      } catch {
-        return "dark";
-      }
-    })();
-    applyThemeMode(saved);
-  }
-
-  function enterLocalOnlyDemo() {
-    if (typeof state === "undefined" || !state) return;
-    window.__udharDemoMode = true;
-    const demoMembers = [
-      { id: "demo_u1", userId: "vatsal", name: "Vatsal", email: "demo.vatsal@local.test", role: "admin", upiId: DEMO_UPI_ID },
-      { id: "demo_u2", userId: "henil", name: "Henil", email: "demo.henil@local.test", role: "member", upiId: DEMO_UPI_ID },
-      { id: "demo_u3", userId: "darshan", name: "Darshan", email: "demo.darshan@local.test", role: "member", upiId: DEMO_UPI_ID },
-    ];
-    state.members = demoMembers;
-    state.debts = [
-      {
-        id: "demo_d1",
-        title: "Snacks & Chai",
-        payerId: "demo_u1",
-        debtorId: "demo_u2",
-        amount: 45,
-        itemsBreakdown: ["Snacks 3x (₹45)"],
-        dueDate: "2026-12-02",
-        createdAt: "2026-11-30",
-        status: "pending",
-        updatedAt: Date.now(),
-      },
-      {
-        id: "demo_d2",
-        title: "Snacks & Chai",
-        payerId: "demo_u1",
-        debtorId: "demo_u3",
-        amount: 30,
-        itemsBreakdown: ["Snacks 2x (₹30)"],
-        dueDate: "2026-12-02",
-        createdAt: "2026-11-30",
-        status: "pending",
-        updatedAt: Date.now(),
-      },
-    ];
-    state.session = {
-      loggedIn: true,
-      userId: "demo_u1",
-      role: "admin",
-      isDemo: true,
-      pendingEmail: "",
-      pendingName: "Vatsal",
-      pendingRole: "admin",
-    };
-    if (typeof localDraft !== "undefined" && typeof makeEmptyDraft === "function") {
-      localDraft = makeEmptyDraft(state.members);
-    }
-    if (typeof render === "function") {
-      render();
-    }
-  }
-
-  function ensureLoginDemoButton() {
-    if (typeof state !== "undefined" && state?.session?.loggedIn) {
-      document.getElementById("udharLoginDemoBtn")?.remove();
-      return;
-    }
-    const appEl = document.getElementById("app");
-    if (!appEl || appEl.querySelector("#udharLoginDemoBtn")) return;
-
-    const anchorBtn =
-      document.getElementById("memberLoginBtn") ||
-      document.getElementById("adminSignInBtn") ||
-      appEl.querySelector("button[type=\"submit\"]") ||
-      appEl.querySelector("button");
-
-    const demoBtn = document.createElement("button");
-    demoBtn.type = "button";
-    demoBtn.id = "udharLoginDemoBtn";
-    demoBtn.className = "udhar-demo-btn";
-    demoBtn.textContent = "Try Local Demo (No Firebase Save)";
-    demoBtn.addEventListener("click", (e) => {
-      e.preventDefault();
-      enterLocalOnlyDemo();
-    });
-
-    if (anchorBtn && anchorBtn.parentElement) {
-      anchorBtn.parentElement.insertBefore(demoBtn, anchorBtn.nextSibling);
-    } else {
-      appEl.appendChild(demoBtn);
-    }
-  }
-
-  // Ensure buildUpiLink uses 9408719207@ybl as fallback UPI example when no payer UPI is set
-  if (typeof buildUpiLink === "function" && !window.__udharDemoUpiWrapped) {
-    window.__udharDemoUpiWrapped = true;
-    const origBuildUpi = buildUpiLink;
-    buildUpiLink = function wrappedBuildUpiLink(debt) {
-      const link = origBuildUpi(debt);
-      if (link) return link;
-      const amt = Math.max(1, Math.round(Number(debt?.amount || 15)));
-      const pn = typeof getMemberName === "function" ? getMemberName(debt?.payerId) : "Vatsal";
-      return `upi://pay?pa=${encodeURIComponent(DEMO_UPI_ID)}&pn=${encodeURIComponent(pn || "Vatsal")}&am=${amt}&cu=INR`;
-    };
-  }
-
-  // Keep local demo sessions strictly off Firebase cloud writes
-  if (typeof persistAndSync === "function" && !window.__udharDemoSyncGuard) {
-    window.__udharDemoSyncGuard = true;
-    const origPersist = persistAndSync;
-    persistAndSync = function guardedPersistAndSync(msg = "") {
-      if (window.__udharDemoMode || state?.session?.isDemo) {
-        if (typeof notify === "function") notify(msg ? `${msg} (Local Demo)` : "Local Demo updated");
-        if (typeof render === "function") render();
-        return;
-      }
-      return origPersist.apply(this, arguments);
-    };
-  }
-
-  const savedTheme = (() => {
-    try {
-      return localStorage.getItem(THEME_KEY) || "dark";
-    } catch {
-      return "dark";
-    }
-  })();
-  applyThemeMode(savedTheme);
-  ensureHeaderThemeToggle();
-  ensureLoginDemoButton();
-
-  if (typeof render === "function" && !window.__udharThemeDemoRenderWrapped) {
-    window.__udharThemeDemoRenderWrapped = true;
-    const prevRender = render;
-    render = function wrappedThemeDemoRender(...args) {
-      const out = prevRender.apply(this, args);
-      ensureHeaderThemeToggle();
-      ensureLoginDemoButton();
-      return out;
-    };
-  }
-}
-
-if (typeof window !== "undefined") {
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", initThemeDemoAndUpiExample, { once: true });
-  } else {
-    initThemeDemoAndUpiExample();
-  }
-}
-if (typeof window !== "undefined") {
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", initCleanUdharChrome, { once: true });
-  } else {
-    initCleanUdharChrome();
-  }
-}
-if (typeof window !== "undefined") {
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", initCleanUdharChrome, { once: true });
-  } else {
-    initCleanUdharChrome();
-  }
-}
-if (typeof window !== "undefined") {
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", initHighContrastAndRoomGuard, { once: true });
-  } else {
-    initHighContrastAndRoomGuard();
-  }
-}
-
-
-function initRefinedUdharUi() {
-  const THEME_KEY = "udhar_theme_mode_v1";
-  const DEMO_UPI_ID = "9408719207@ybl";
-  const ROOM_INVITE_CODE = "HOSTEL2026";
-
-  function applyTheme(mode) {
-    const clean = mode === "light" ? "light" : "dark";
-    document.documentElement.setAttribute("data-theme", clean);
-    document.body.setAttribute("data-theme", clean);
-    try { localStorage.setItem(THEME_KEY, clean); } catch {}
-    const btn = document.getElementById("udharHdrThemeBtn");
-    if (btn) btn.textContent = clean === "light" ? "Dark" : "Light";
-  }
-
-  let style = document.getElementById("udharRefinedUiStyle");
-  if (!style) {
-    style = document.createElement("style");
-    style.id = "udharRefinedUiStyle";
-    style.textContent = `
-      :root {
-        --ud-radius: 14px;
-        --ud-radius-sm: 10px;
-      }
-      body {
-        letter-spacing: -0.01em;
-        -webkit-font-smoothing: antialiased;
-      }
-      .line-block, .card, .panel {
-        border-radius: var(--ud-radius) !important;
-        transition: border-color 0.16s ease, transform 0.14s ease, background-color 0.16s ease;
-      }
-      input, select, textarea {
-        border-radius: var(--ud-radius-sm) !important;
-        transition: border-color 0.15s ease, box-shadow 0.15s ease;
-      }
-      input:focus, select:focus, textarea:focus {
-        outline: none !important;
-        border-color: #10b981 !important;
-        box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16) !important;
-      }
-      button, .btn, .chip, .preset-pill {
-        border-radius: var(--ud-radius-sm) !important;
-        transition: transform 0.1s ease, background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
-      }
-      button:active, .btn:active, .chip:active, .preset-pill:active {
-        transform: scale(0.98);
-      }
-      .udhar-hdr-toggle {
-        appearance: none;
-        border: 1px solid rgba(148, 163, 184, 0.28);
-        background: rgba(255, 255, 255, 0.06);
-        color: #f1f5f9;
-        border-radius: 999px !important;
-        padding: 5px 12px;
-        font-size: 0.75rem;
-        font-weight: 600;
-        cursor: pointer;
-        white-space: nowrap;
-      }
-      .udhar-hdr-toggle:hover {
-        border-color: rgba(16, 185, 129, 0.6);
-      }
-
-      /* Dark theme polish */
-      body:not([data-theme="light"]) .line-block,
-      body:not([data-theme="light"]) .card,
-      body:not([data-theme="light"]) .panel {
-        background: #151921 !important;
-        border: 1px solid #232a38 !important;
-      }
-
-      /* Light theme polish with distinct soft sage-mint header & high contrast */
-      html[data-theme="light"], body[data-theme="light"] {
-        --bg-canvas: #f4f7f5 !important;
-        --bg-surface: #ffffff !important;
-        --bg-card: #ffffff !important;
-        --bg-elevated: #edf3ef !important;
-        --text-primary: #0f172a !important;
-        --text-secondary: #334155 !important;
-        --text-muted: #475569 !important;
-        --border: #dce6e0 !important;
-        --border-strong: #cbd5e1 !important;
-        --accent: #15803d !important;
-        background-color: #f4f7f5 !important;
-        color: #0f172a !important;
-      }
-      body[data-theme="light"] header,
-      body[data-theme="light"] .topbar,
-      body[data-theme="light"] .app-header {
-        background: linear-gradient(180deg, #e5f1ea 0%, #d8eae0 100%) !important;
-        color: #0f172a !important;
-        border-bottom: 1px solid #bdd6c8 !important;
-      }
-      body[data-theme="light"] header *,
-      body[data-theme="light"] .topbar *,
-      body[data-theme="light"] .app-header * {
-        color: #0f172a !important;
-      }
-      body[data-theme="light"] #hamburgerBtn,
-      body[data-theme="light"] #signOutBtn,
-      body[data-theme="light"] .udhar-hdr-toggle {
-        background: #ffffff !important;
-        color: #0f172a !important;
-        border: 1px solid #bdd6c8 !important;
-      }
-      body[data-theme="light"] label,
-      body[data-theme="light"] .muted,
-      body[data-theme="light"] .text-muted,
-      body[data-theme="light"] small,
-      body[data-theme="light"] [class*="progress"] span,
-      body[data-theme="light"] [class*="bar"] span {
-        color: #1e293b !important;
-      }
-      body[data-theme="light"] .line-block,
-      body[data-theme="light"] .card,
-      body[data-theme="light"] .panel {
-        background: #ffffff !important;
-        color: #0f172a !important;
-        border: 1px solid #dce6e0 !important;
-        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04) !important;
-      }
-      body[data-theme="light"] input,
-      body[data-theme="light"] select,
-      body[data-theme="light"] textarea {
-        background: #f9fbfa !important;
-        color: #0f172a !important;
-        border: 1px solid #cbd5e1 !important;
-      }
-      body[data-theme="light"] .preset-pill,
-      body[data-theme="light"] .chip,
-      body[data-theme="light"] .btn-ghost {
-        background: #ffffff !important;
-        color: #0f172a !important;
-        border: 1px solid #cbd5e1 !important;
-      }
-      body[data-theme="light"] .preset-pill.active,
-      body[data-theme="light"] .chip.selected,
-      body[data-theme="light"] .btn-primary {
-        background: #15803d !important;
-        color: #ffffff !important;
-        border-color: #15803d !important;
-      }
-
-      /* Bottom navigation bar */
-      .udhar-bottom-nav {
-        position: fixed;
-        left: 0;
-        right: 0;
-        bottom: 0;
-        z-index: 45;
-        display: grid;
-        grid-template-columns: repeat(4, 1fr);
-        background: rgba(18, 21, 28, 0.96);
-        backdrop-filter: blur(14px);
-        border-top: 1px solid #232a38;
-        padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
-      }
-      body[data-theme="light"] .udhar-bottom-nav {
-        background: rgba(255, 255, 255, 0.98) !important;
-        border-top: 1px solid #dce6e0 !important;
-      }
-      .udhar-bnav-btn {
-        appearance: none;
-        border: 0;
-        background: transparent;
-        color: #94a3b8;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 3px;
-        padding: 6px 4px;
-        font-size: 0.72rem;
-        font-weight: 600;
-        cursor: pointer;
-        position: relative;
-      }
-      body[data-theme="light"] .udhar-bnav-btn {
-        color: #475569 !important;
-      }
-      .udhar-bnav-btn.active {
-        color: #10b981;
-        background: rgba(16, 185, 129, 0.14);
-      }
-      body[data-theme="light"] .udhar-bnav-btn.active {
-        color: #15803d !important;
-        background: rgba(21, 128, 61, 0.12) !important;
-      }
-      .udhar-bnav-badge {
-        position: absolute;
-        top: 3px;
-        right: 18%;
-        min-width: 16px;
-        height: 16px;
-        padding: 0 4px;
-        border-radius: 999px !important;
-        background: #10b981;
-        color: #fff;
-        font-size: 0.65rem;
-        font-weight: 700;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-      }
-      body[data-theme="light"] .udhar-bnav-badge {
-        background: #15803d !important;
-      }
-      .udhar-demo-btn {
-        appearance: none;
-        width: 100%;
-        margin-top: 8px;
-        padding: 10px 12px;
-        border: 1px dashed #10b981;
-        background: rgba(16, 185, 129, 0.08);
-        color: #10b981;
-        font-size: 0.84rem;
-        font-weight: 700;
-        cursor: pointer;
-      }
-      .udhar-invite-wrap {
-        margin: 8px 0 10px;
-      }
-      .udhar-invite-input {
-        width: 100%;
-        box-sizing: border-box;
-        padding: 9px 11px;
-        border: 1px solid #334155;
-        font-size: 0.85rem;
-      }
-    `;
-    document.head.appendChild(style);
-  }
-
-  function syncHeaderAndLoginControls() {
-    document.querySelectorAll("#udharThemeToggleBtn").forEach((el) => el.remove());
-
-    const appEl = document.getElementById("app");
-    if (!appEl) return;
-
-    const logoutBtn = document.getElementById("signOutBtn");
-    const header = logoutBtn ? logoutBtn.closest("header, .topbar, .app-header, div") : appEl.querySelector("header");
-    if (header && !header.querySelector("#udharHdrThemeBtn")) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.id = "udharHdrThemeBtn";
-      btn.className = "udhar-hdr-toggle";
-      btn.addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const cur = document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
-        applyTheme(cur === "light" ? "dark" : "light");
-      });
-      if (logoutBtn && logoutBtn.parentElement) {
-        logoutBtn.parentElement.insertBefore(btn, logoutBtn);
-        const topRow = logoutBtn.closest("header") || logoutBtn.parentElement.parentElement;
-        if (topRow) topRow.classList.add("app-header");
-      } else {
-        header.appendChild(btn);
-      }
-    }
-
-    const saved = (() => {
-      try { return localStorage.getItem(THEME_KEY) || "dark"; } catch { return "dark"; }
-    })();
-    applyTheme(saved);
-
-    if (typeof state === "undefined" || !state || !state.session || !state.session.loggedIn) {
-      document.getElementById("udharBottomNav")?.remove();
-
-      const loginBtn = document.getElementById("memberLoginBtn");
-      if (loginBtn && loginBtn.parentElement && !document.getElementById("udharInviteWrap")) {
-        const wrap = document.createElement("div");
-        wrap.id = "udharInviteWrap";
-        wrap.className = "udhar-invite-wrap";
-        wrap.innerHTML = `
-          <label for="udharRoomInviteInput" style="display:block; font-size:0.78rem; margin-bottom:4px;">Room Invite Code (for new members only)</label>
-          <input id="udharRoomInviteInput" class="udhar-invite-input" type="text" placeholder="Enter room invite code" autocomplete="off" />
-        `;
-        loginBtn.parentElement.insertBefore(wrap, loginBtn);
-      }
-
-      if (!appEl.querySelector("#udharLoginDemoBtn")) {
-        const anchor = document.getElementById("memberLoginBtn") || appEl.querySelector("button");
-        const demoBtn = document.createElement("button");
-        demoBtn.type = "button";
-        demoBtn.id = "udharLoginDemoBtn";
-        demoBtn.className = "udhar-demo-btn";
-        demoBtn.textContent = "Try Local Demo (No Firebase Save)";
-        demoBtn.addEventListener("click", (e) => {
-          e.preventDefault();
-          window.__udharDemoMode = true;
-          state.members = [
-            { id: "demo_1", userId: "vatsal", name: "Vatsal", email: "demo1@local.test", role: "admin", upiId: DEMO_UPI_ID },
-            { id: "demo_2", userId: "henil", name: "Henil", email: "demo2@local.test", role: "member", upiId: DEMO_UPI_ID },
-            { id: "demo_3", userId: "darshan", name: "Darshan", email: "demo3@local.test", role: "member", upiId: DEMO_UPI_ID },
-          ];
-          state.debts = [
-            { id: "demo_d1", title: "Snacks", payerId: "demo_1", debtorId: "demo_2", amount: 45, dueDate: "2026-12-02", createdAt: "2026-11-30", status: "pending", updatedAt: Date.now() },
-            { id: "demo_d2", title: "Snacks", payerId: "demo_1", debtorId: "demo_3", amount: 30, dueDate: "2026-12-02", createdAt: "2026-11-30", status: "pending", updatedAt: Date.now() },
-          ];
-          state.session = { loggedIn: true, userId: "demo_1", role: "admin", isDemo: true, pendingEmail: "", pendingName: "Vatsal", pendingRole: "admin" };
-          if (typeof makeEmptyDraft === "function") localDraft = makeEmptyDraft(state.members);
-          if (typeof render === "function") render();
-        });
-        if (anchor && anchor.parentElement) anchor.parentElement.insertBefore(demoBtn, anchor.nextSibling);
-        else appEl.appendChild(demoBtn);
-      }
-      return;
-    }
-
-    document.getElementById("udharLoginDemoBtn")?.remove();
-    document.getElementById("udharInviteWrap")?.remove();
-
-    // Only show the You Owe / Owed to You summary strip on the Dues tab
-    const activeTab = state.activeTab || "split";
-    for (const node of appEl.querySelectorAll("div, section")) {
-      const txt = (node.textContent || "").trim();
-      if (txt.startsWith("You Owe") && txt.includes("Owed to You") && txt.length < 140) {
-        node.style.display = activeTab === "dues" ? "" : "none";
-        break;
-      }
-    }
-
-    // Personal-only statement when on the statement tab
-    if (activeTab === "statement") {
-      const target = appEl.querySelector("main") || appEl.querySelector(".tab-panel") || appEl;
-      if (target && !target.querySelector("[data-udhar-personal-stmt]")) {
-        const uid = state.session.userId;
-        const myDebts = uid
-          ? (Array.isArray(state.debts) ? state.debts : []).filter((d) => d && (d.debtorId === uid || d.payerId === uid))
-          : [];
-        const fmt = (n) => (typeof formatRupees === "function" ? formatRupees(n) : String(Math.round((Number(n) || 0) * 100) / 100));
-        target.innerHTML = `
-          <div data-udhar-personal-stmt="1" style="padding-bottom:78px;">
-            <div class="section-bar">
-              <h2>My History</h2>
-              <span style="font-size:0.78rem; color:#64748b;">${myDebts.length} entries</span>
-            </div>
-            ${myDebts.length
-              ? myDebts.map((d) => {
-                  const payerName = typeof getMemberName === "function" ? getMemberName(d.payerId) : d.payerId;
-                  const debtorName = typeof getMemberName === "function" ? getMemberName(d.debtorId) : d.debtorId;
-                  const isSettled = d.status === "settled";
-                  const iOwe = d.debtorId === uid && d.payerId !== uid;
-                  const color = isSettled ? "#16a34a" : iOwe ? "#dc2626" : "#0284c7";
-                  return `
-                    <div class="line-block" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-                      <div>
-                        <div style="font-weight:600; font-size:0.9rem;">${escapeHtml(d.title || "Shared Bill")}</div>
-                        <div style="font-size:0.78rem; color:#64748b;">${iOwe ? "You Owe" : "Owed to You"} · ${escapeHtml(debtorName)} → ${escapeHtml(payerName)} · ${escapeHtml(d.createdAt || "")}</div>
-                      </div>
-                      <div style="text-align:right;">
-                        <div style="font-weight:700; color:${color};">${iOwe ? "-" : "+"}₹${fmt(d.amount)}</div>
-                        <div style="font-size:0.72rem; color:#64748b;">${isSettled ? "Settled" : "Pending"}</div>
-                      </div>
-                    </div>
-                  `;
-                }).join("")
-              : `<div class="line-block" style="color:#64748b; font-size:0.86rem;">No personal debts or history yet.</div>`
-            }
-          </div>
-        `;
-      }
-    }
-
-    const pendingCount = Array.isArray(state.debts) && state.session.userId
-      ? state.debts.filter((d) => d && d.status !== "settled" && d.debtorId === state.session.userId).length
-      : 0;
-
-    let nav = document.getElementById("udharBottomNav");
-    if (!nav) {
-      nav = document.createElement("nav");
-      nav.id = "udharBottomNav";
-      nav.className = "udhar-bottom-nav";
-      nav.setAttribute("aria-label", "Bottom Navigation");
-      document.body.appendChild(nav);
-
-      nav.addEventListener("click", (e) => {
-        const btn = e.target.closest("[data-bnav]");
-        if (!btn) return;
-        const nextTab = btn.getAttribute("data-bnav");
-        if (!nextTab) return;
-        if (typeof menuOpen !== "undefined") menuOpen = false;
-        state.activeTab = nextTab;
-        if (typeof saveLocalOnly === "function") saveLocalOnly();
-        if (typeof render === "function") render();
-      });
-    }
-
-    const tabs = [
-      { id: "split", label: "Split", icon: "✂", badge: 0 },
-      { id: "dues", label: "Dues", icon: "₹", badge: pendingCount },
-      { id: "statement", label: "Statement", icon: "≡", badge: 0 },
-      { id: "profile", label: "Profile", icon: "○", badge: 0 },
-    ];
-
-    nav.innerHTML = tabs.map((t) => `
-      <button type="button" class="udhar-bnav-btn ${activeTab === t.id ? "active" : ""}" data-bnav="${t.id}">
-        ${t.badge > 0 ? `<span class="udhar-bnav-badge">${t.badge}</span>` : ""}
-        <span style="font-size:1rem; line-height:1;">${t.icon}</span>
-        <span>${t.label}</span>
-      </button>
-    `).join("");
-  }
-
-  const origAlert = window.alert.bind(window);
-  if (!window.__udharInviteGuardInstalled) {
-    window.__udharInviteGuardInstalled = true;
-    document.addEventListener(
-      "click",
-      async (e) => {
-        const btn = e.target instanceof Element ? e.target.closest("#memberLoginBtn") : null;
-        if (!btn || btn.dataset.verifiedPass === "1" || typeof state === "undefined" || !state) return;
-
-        const email = (document.getElementById("authEmailInput")?.value || "").trim().toLowerCase();
-        if (!email || !email.includes("@")) return;
-
-        e.preventDefault();
-        e.stopImmediatePropagation();
-
-        let isRegistered =
-          Array.isArray(state.members) &&
-          state.members.some((m) => m && (m.email || "").trim().toLowerCase() === email);
-
-        if (!isRegistered && typeof refreshFromCloudOnce === "function") {
-          try {
-            await refreshFromCloudOnce();
-            isRegistered =
-              Array.isArray(state.members) &&
-              state.members.some((m) => m && (m.email || "").trim().toLowerCase() === email);
-          } catch {}
-        }
-
-        if (!isRegistered && typeof cloudDocRef !== "undefined" && cloudDocRef) {
-          try {
-            const userSnap = await getDoc(doc(cloudDocRef.firestore, "udhar_users", email));
-            if (userSnap.exists()) {
-              isRegistered = true;
-              const uData = userSnap.data() || {};
-              if (!state.members.some((m) => m && (m.email || "").trim().toLowerCase() === email)) {
-                state.members.push(
-                  makeMemberRecord({
-                    id: uData.id,
-                    userId: uData.userId || sanitizeHandle(email.split("@")[0]),
-                    name: uData.name || email.split("@")[0],
-                    email,
-                    role: email === ADMIN_EMAIL ? "admin" : (uData.role || "member"),
-                    upiId: uData.upiId || "",
-                    avatarDataUrl: uData.avatarDataUrl || "",
-                  })
-                );
-              }
-            }
-          } catch {}
-        }
-
-        if (!isRegistered) {
-          const codeVal = (document.getElementById("udharRoomInviteInput")?.value || "").trim().toUpperCase();
-          if (codeVal !== ROOM_INVITE_CODE) {
-            origAlert("This email is not registered in this room yet. Enter the Room Invite Code or ask the Admin to add you.");
-            return;
-          }
-        }
-
-        btn.dataset.verifiedPass = "1";
-        btn.click();
-        delete btn.dataset.verifiedPass;
-      },
-      true
-    );
-  }
-
-  if (typeof persistAndSync === "function" && !window.__udharDemoPersistGuard) {
-    window.__udharDemoPersistGuard = true;
-    const origPersist = persistAndSync;
-    persistAndSync = function guardedPersist(msg = "") {
-      if (window.__udharDemoMode || state?.session?.isDemo) {
-        if (typeof notify === "function") notify(msg ? `${msg} (Local Demo)` : "Local Demo updated");
-        if (typeof render === "function") render();
-        return;
-      }
-      return origPersist.apply(this, arguments);
-    };
-  }
-
-  if (typeof render === "function" && !window.__udharRefinedRenderWrapped) {
-    window.__udharRefinedRenderWrapped = true;
-    const origRender = render;
-    render = function wrappedRefinedRender(...args) {
-      const out = origRender.apply(this, args);
-      syncHeaderAndLoginControls();
-      return out;
-    };
-  }
-
-  syncHeaderAndLoginControls();
-}
-
-if (typeof window !== "undefined") {
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", initRefinedUdharUi, { once: true });
-  } else {
-    initRefinedUdharUi();
-  }
-}
-
-
-function initMagpiePolishAndPfpFix() {
-  let style = document.getElementById("udharMagpiePolishStyle");
-  if (!style) {
-    style = document.createElement("style");
-    style.id = "udharMagpiePolishStyle";
-    style.textContent = `
-      .line-block, .card, .panel {
-        border-radius: 18px !important;
-        padding: 14px !important;
-      }
-      input, select, textarea {
-        border-radius: 12px !important;
-      }
-      button, .btn, .chip, .preset-pill {
-        border-radius: 12px !important;
-      }
-      .udhar-bottom-nav {
-        left: 14px !important;
-        right: 14px !important;
-        bottom: 12px !important;
-        border-radius: 22px !important;
-        grid-template-columns: repeat(4, 1fr) !important;
-        padding: 6px !important;
-        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22) !important;
-      }
-      .udhar-bnav-btn {
-        border-radius: 16px !important;
-        padding: 7px 6px !important;
-      }
-      .udhar-pfp-img {
-        width: 54px;
-        height: 54px;
-        border-radius: 999px;
-        object-fit: cover;
-        display: block;
-        border: 2px solid rgba(16, 185, 129, 0.45);
-      }
-    `;
-    document.head.appendChild(style);
-  }
-
-  async function compressSquarePfp(file, size = 160, quality = 0.72) {
-    return new Promise((resolve, reject) => {
-      if (!file || !file.type || !file.type.startsWith("image/")) {
-        reject(new Error("Please choose a valid image file."));
-        return;
-      }
-      const reader = new FileReader();
-      reader.onerror = () => reject(new Error("Could not read image file."));
-      reader.onload = () => {
-        const img = new Image();
-        img.onerror = () => reject(new Error("Could not decode image."));
-        img.onload = () => {
-          const canvas = document.createElement("canvas");
-          canvas.width = size;
-          canvas.height = size;
-          const ctx = canvas.getContext("2d");
-          if (!ctx) return reject(new Error("Canvas unavailable."));
-          const minSide = Math.min(img.width, img.height);
-          const sx = Math.max(0, Math.floor((img.width - minSide) / 2));
-          const sy = Math.max(0, Math.floor((img.height - minSide) / 2));
-          ctx.clearRect(0, 0, size, size);
-          ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
-          resolve(canvas.toDataURL("image/jpeg", quality));
-        };
-        img.src = String(reader.result || "");
-      };
-      reader.readAsDataURL(file);
-    });
-  }
-
-  function refreshPfpPreviews(dataUrl, memberId) {
-    if (!dataUrl || typeof dataUrl !== "string" || !dataUrl.startsWith("data:image/")) return;
-    document.querySelectorAll("img").forEach((img) => {
-      const alt = (img.getAttribute("alt") || "").toLowerCase();
-      if (alt.includes("avatar") || alt.includes("pfp") || alt.includes("profile") || img.classList.contains("udhar-pfp-img")) {
-        img.src = dataUrl;
-        img.classList.add("udhar-pfp-img");
-      }
-    });
-    if (memberId && typeof state !== "undefined" && Array.isArray(state.members)) {
-      state.members = state.members.map((m) => (m && m.id === memberId ? { ...m, avatarDataUrl: dataUrl, updatedAt: Date.now() } : m));
-    }
-  }
-
-  if (!window.__udharPfpChangeBound) {
-    window.__udharPfpChangeBound = true;
-    document.addEventListener("change", async (e) => {
-      const input = e.target instanceof HTMLInputElement ? e.target : null;
-      if (!input || input.type !== "file") return;
-      const file = input.files && input.files[0];
-      if (!file) return;
-
-      try {
-        const dataUrl = await compressSquarePfp(file, 160, 0.72);
-        const uid = state?.session?.userId;
-        refreshPfpPreviews(dataUrl, uid);
-
-        // Also update any profile avatar data attribute or hidden input if present
-        const hiddenOrAttr = document.querySelector("[data-avatar-url]");
-        if (hiddenOrAttr) hiddenOrAttr.setAttribute("data-avatar-url", dataUrl);
-
-        if (uid && Array.isArray(state?.members)) {
-          const updatedMember = state.members.find((m) => m && m.id === uid);
-          if (typeof saveState === "function") saveState();
-          else if (typeof saveLocalOnly === "function") saveLocalOnly();
-          if (updatedMember && typeof syncUserRecordsToFirestore === "function") {
-            syncUserRecordsToFirestore(updatedMember).catch(() => {});
-          }
-        }
-        if (typeof notify === "function") notify("Profile photo updated");
-      } catch (err) {
-        if (typeof window.alert === "function") window.alert(err?.message || "Failed to update profile photo.");
-      }
-    }, true);
-  }
-}
-
-if (typeof window !== "undefined") {
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", initMagpiePolishAndPfpFix, { once: true });
-  } else {
-    initMagpiePolishAndPfpFix();
-  }
-}
-
-
-function initDirectRenderPolish() {
-  if (document.getElementById("udharDirectRenderStyle")) return;
-  const st = document.createElement("style");
-  st.id = "udharDirectRenderStyle";
-  st.textContent = `
-    .line-block, .card, .panel, .history-item {
-      border-radius: 18px !important;
-    }
-    input, select, textarea, button, .btn, .chip, .preset-pill {
-      border-radius: 12px !important;
-    }
-    .udhar-bottom-nav {
-      left: 14px !important;
-      right: 14px !important;
-      bottom: 12px !important;
-      border-radius: 22px !important;
-      padding: 6px !important;
-      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22) !important;
-    }
-    .udhar-bnav-btn {
-      border-radius: 16px !important;
-    }
-  `;
-  document.head.appendChild(st);
-}
-if (typeof window !== "undefined") {
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", initDirectRenderPolish, { once: true });
-  } else {
-    initDirectRenderPolish();
-  }
 }
