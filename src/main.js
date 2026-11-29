@@ -11,9 +11,9 @@ const ADMIN_PIN_KEY = "udhar_admin_pin_v1";
 const ADMIN_UNLOCK_KEY = "udhar_admin_unlocked_v1";
 
 const EMBEDDED_FIREBASE_CONFIG = {
-  apiKey: "AIzaSyDg9yDla0yrbyjGlmH4FqXR1IvTwcOF_ps",
+  apiKey: (import.meta.env.VITE_FIREBASE_API_KEY || ""),
   authDomain: "udhar-app-9c23e.firebaseapp.com",
-  projectId: "udhar-app-9c23e",
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || "",
   appId: "1:750033284553:web:27634be5d0452cb7dccc18"
 };
 
