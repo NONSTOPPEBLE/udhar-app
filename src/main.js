@@ -2343,270 +2343,304 @@ if (typeof window !== "undefined") {
     initCleanUdharChrome();
   }
 }
-function initCleanUdharChrome() {
+if (typeof window !== "undefined") {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initCleanUdharChrome, { once: true });
+  } else {
+    initCleanUdharChrome();
+  }
+}
+if (typeof window !== "undefined") {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initHighContrastAndRoomGuard, { once: true });
+  } else {
+    initHighContrastAndRoomGuard();
+  }
+}
+
+
+function initRefinedUdharUi() {
   const THEME_KEY = "udhar_theme_mode_v1";
   const DEMO_UPI_ID = "9408719207@ybl";
+  const ROOM_INVITE_CODE = "HOSTEL2026";
 
   function applyTheme(mode) {
     const clean = mode === "light" ? "light" : "dark";
     document.documentElement.setAttribute("data-theme", clean);
     document.body.setAttribute("data-theme", clean);
     try { localStorage.setItem(THEME_KEY, clean); } catch {}
-
-    let style = document.getElementById("udharCleanChromeStyle");
-    if (!style) {
-      style = document.createElement("style");
-      style.id = "udharCleanChromeStyle";
-      style.textContent = `
-        .udhar-hdr-toggle {
-          appearance: none;
-          border: 1px solid rgba(148, 163, 184, 0.35);
-          background: rgba(255, 255, 255, 0.06);
-          color: #e2e8f0;
-          border-radius: 8px;
-          padding: 5px 10px;
-          font-size: 0.75rem;
-          font-weight: 600;
-          cursor: pointer;
-          white-space: nowrap;
-        }
-        html[data-theme="light"], body[data-theme="light"] {
-          --bg-canvas: #f3f6f4 !important;
-          --bg-surface: #ffffff !important;
-          --bg-card: #ffffff !important;
-          --bg-elevated: #eef3f0 !important;
-          --text-primary: #0f172a !important;
-          --text-secondary: #334155 !important;
-          --text-muted: #64748b !important;
-          --border: #d8e2dc !important;
-          --border-strong: #cbd5e1 !important;
-          --accent: #15803d !important;
-          background-color: #f3f6f4 !important;
-          color: #0f172a !important;
-        }
-        body[data-theme="light"] header,
-        body[data-theme="light"] .topbar,
-        body[data-theme="light"] .app-header {
-          background: linear-gradient(180deg, #e3f0e9 0%, #d8eae0 100%) !important;
-          color: #0f172a !important;
-          border-bottom: 1px solid #b9d4c6 !important;
-        }
-        body[data-theme="light"] header *,
-        body[data-theme="light"] .topbar *,
-        body[data-theme="light"] .app-header * {
-          color: #0f172a !important;
-        }
-        body[data-theme="light"] #hamburgerBtn,
-        body[data-theme="light"] #signOutBtn,
-        body[data-theme="light"] .udhar-hdr-toggle {
-          background: #ffffff !important;
-          color: #0f172a !important;
-          border: 1px solid #b9d4c6 !important;
-        }
-        body[data-theme="light"] label {
-          color: #334155 !important;
-          font-weight: 600 !important;
-        }
-        body[data-theme="light"] .preset-pill,
-        body[data-theme="light"] .chip,
-        body[data-theme="light"] .btn-ghost {
-          background: #ffffff !important;
-          color: #1e293b !important;
-          border: 1px solid #cbd5e1 !important;
-        }
-        body[data-theme="light"] .preset-pill.active,
-        body[data-theme="light"] .chip.selected,
-        body[data-theme="light"] .btn-primary {
-          background: #15803d !important;
-          color: #ffffff !important;
-          border-color: #15803d !important;
-        }
-        body[data-theme="light"] .line-block,
-        body[data-theme="light"] .card,
-        body[data-theme="light"] .panel {
-          background: #ffffff !important;
-          color: #0f172a !important;
-          border: 1px solid #d8e2dc !important;
-          box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
-        }
-        body[data-theme="light"] input,
-        body[data-theme="light"] select,
-        body[data-theme="light"] textarea {
-          background: #f8faf9 !important;
-          color: #0f172a !important;
-          border: 1px solid #cbd5e1 !important;
-        }
-        body[data-theme="light"] .udhar-bottom-nav {
-          background: rgba(255, 255, 255, 0.98) !important;
-          border-top: 1px solid #d8e2dc !important;
-        }
-        body[data-theme="light"] .udhar-bnav-btn {
-          color: #475569 !important;
-        }
-        body[data-theme="light"] .udhar-bnav-btn.active {
-          color: #15803d !important;
-          background: rgba(21, 128, 61, 0.12) !important;
-        }
-        body[data-theme="light"] .udhar-bnav-badge {
-          background: #15803d !important;
-        }
-        .udhar-bottom-nav {
-          position: fixed;
-          left: 0;
-          right: 0;
-          bottom: 0;
-          z-index: 45;
-          display: grid;
-          grid-template-columns: repeat(4, 1fr);
-          background: rgba(18, 18, 18, 0.96);
-          backdrop-filter: blur(12px);
-          border-top: 1px solid #283241;
-          padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
-        }
-        .udhar-bnav-btn {
-          appearance: none;
-          border: 0;
-          background: transparent;
-          color: #94a3b8;
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          justify-content: center;
-          gap: 3px;
-          padding: 6px 4px;
-          border-radius: 10px;
-          font-size: 0.72rem;
-          font-weight: 600;
-          cursor: pointer;
-          position: relative;
-        }
-        .udhar-bnav-btn.active {
-          color: #10b981;
-          background: rgba(16, 185, 129, 0.14);
-        }
-        .udhar-bnav-badge {
-          position: absolute;
-          top: 3px;
-          right: 18%;
-          min-width: 16px;
-          height: 16px;
-          padding: 0 4px;
-          border-radius: 999px;
-          background: #10b981;
-          color: #fff;
-          font-size: 0.65rem;
-          font-weight: 700;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-        }
-        .udhar-demo-btn {
-          appearance: none;
-          width: 100%;
-          margin-top: 8px;
-          padding: 10px 12px;
-          border-radius: 10px;
-          border: 1px dashed #15803d;
-          background: rgba(21, 128, 61, 0.08);
-          color: #15803d;
-          font-size: 0.85rem;
-          font-weight: 700;
-          cursor: pointer;
-        }
-      `;
-      document.head.appendChild(style);
-    }
-
     const btn = document.getElementById("udharHdrThemeBtn");
     if (btn) btn.textContent = clean === "light" ? "Dark" : "Light";
   }
 
-  function placeThemeToggleInHeader() {
+  let style = document.getElementById("udharRefinedUiStyle");
+  if (!style) {
+    style = document.createElement("style");
+    style.id = "udharRefinedUiStyle";
+    style.textContent = `
+      :root {
+        --ud-radius: 14px;
+        --ud-radius-sm: 10px;
+      }
+      body {
+        letter-spacing: -0.01em;
+        -webkit-font-smoothing: antialiased;
+      }
+      .line-block, .card, .panel {
+        border-radius: var(--ud-radius) !important;
+        transition: border-color 0.16s ease, transform 0.14s ease, background-color 0.16s ease;
+      }
+      input, select, textarea {
+        border-radius: var(--ud-radius-sm) !important;
+        transition: border-color 0.15s ease, box-shadow 0.15s ease;
+      }
+      input:focus, select:focus, textarea:focus {
+        outline: none !important;
+        border-color: #10b981 !important;
+        box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16) !important;
+      }
+      button, .btn, .chip, .preset-pill {
+        border-radius: var(--ud-radius-sm) !important;
+        transition: transform 0.1s ease, background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+      }
+      button:active, .btn:active, .chip:active, .preset-pill:active {
+        transform: scale(0.98);
+      }
+      .udhar-hdr-toggle {
+        appearance: none;
+        border: 1px solid rgba(148, 163, 184, 0.28);
+        background: rgba(255, 255, 255, 0.06);
+        color: #f1f5f9;
+        border-radius: 999px !important;
+        padding: 5px 12px;
+        font-size: 0.75rem;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .udhar-hdr-toggle:hover {
+        border-color: rgba(16, 185, 129, 0.6);
+      }
+
+      /* Dark theme polish */
+      body:not([data-theme="light"]) .line-block,
+      body:not([data-theme="light"]) .card,
+      body:not([data-theme="light"]) .panel {
+        background: #151921 !important;
+        border: 1px solid #232a38 !important;
+      }
+
+      /* Light theme polish with distinct soft sage-mint header & high contrast */
+      html[data-theme="light"], body[data-theme="light"] {
+        --bg-canvas: #f4f7f5 !important;
+        --bg-surface: #ffffff !important;
+        --bg-card: #ffffff !important;
+        --bg-elevated: #edf3ef !important;
+        --text-primary: #0f172a !important;
+        --text-secondary: #334155 !important;
+        --text-muted: #475569 !important;
+        --border: #dce6e0 !important;
+        --border-strong: #cbd5e1 !important;
+        --accent: #15803d !important;
+        background-color: #f4f7f5 !important;
+        color: #0f172a !important;
+      }
+      body[data-theme="light"] header,
+      body[data-theme="light"] .topbar,
+      body[data-theme="light"] .app-header {
+        background: linear-gradient(180deg, #e5f1ea 0%, #d8eae0 100%) !important;
+        color: #0f172a !important;
+        border-bottom: 1px solid #bdd6c8 !important;
+      }
+      body[data-theme="light"] header *,
+      body[data-theme="light"] .topbar *,
+      body[data-theme="light"] .app-header * {
+        color: #0f172a !important;
+      }
+      body[data-theme="light"] #hamburgerBtn,
+      body[data-theme="light"] #signOutBtn,
+      body[data-theme="light"] .udhar-hdr-toggle {
+        background: #ffffff !important;
+        color: #0f172a !important;
+        border: 1px solid #bdd6c8 !important;
+      }
+      body[data-theme="light"] label,
+      body[data-theme="light"] .muted,
+      body[data-theme="light"] .text-muted,
+      body[data-theme="light"] small,
+      body[data-theme="light"] [class*="progress"] span,
+      body[data-theme="light"] [class*="bar"] span {
+        color: #1e293b !important;
+      }
+      body[data-theme="light"] .line-block,
+      body[data-theme="light"] .card,
+      body[data-theme="light"] .panel {
+        background: #ffffff !important;
+        color: #0f172a !important;
+        border: 1px solid #dce6e0 !important;
+        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04) !important;
+      }
+      body[data-theme="light"] input,
+      body[data-theme="light"] select,
+      body[data-theme="light"] textarea {
+        background: #f9fbfa !important;
+        color: #0f172a !important;
+        border: 1px solid #cbd5e1 !important;
+      }
+      body[data-theme="light"] .preset-pill,
+      body[data-theme="light"] .chip,
+      body[data-theme="light"] .btn-ghost {
+        background: #ffffff !important;
+        color: #0f172a !important;
+        border: 1px solid #cbd5e1 !important;
+      }
+      body[data-theme="light"] .preset-pill.active,
+      body[data-theme="light"] .chip.selected,
+      body[data-theme="light"] .btn-primary {
+        background: #15803d !important;
+        color: #ffffff !important;
+        border-color: #15803d !important;
+      }
+
+      /* Bottom navigation bar */
+      .udhar-bottom-nav {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 45;
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        background: rgba(18, 21, 28, 0.96);
+        backdrop-filter: blur(14px);
+        border-top: 1px solid #232a38;
+        padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+      }
+      body[data-theme="light"] .udhar-bottom-nav {
+        background: rgba(255, 255, 255, 0.98) !important;
+        border-top: 1px solid #dce6e0 !important;
+      }
+      .udhar-bnav-btn {
+        appearance: none;
+        border: 0;
+        background: transparent;
+        color: #94a3b8;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 3px;
+        padding: 6px 4px;
+        font-size: 0.72rem;
+        font-weight: 600;
+        cursor: pointer;
+        position: relative;
+      }
+      body[data-theme="light"] .udhar-bnav-btn {
+        color: #475569 !important;
+      }
+      .udhar-bnav-btn.active {
+        color: #10b981;
+        background: rgba(16, 185, 129, 0.14);
+      }
+      body[data-theme="light"] .udhar-bnav-btn.active {
+        color: #15803d !important;
+        background: rgba(21, 128, 61, 0.12) !important;
+      }
+      .udhar-bnav-badge {
+        position: absolute;
+        top: 3px;
+        right: 18%;
+        min-width: 16px;
+        height: 16px;
+        padding: 0 4px;
+        border-radius: 999px !important;
+        background: #10b981;
+        color: #fff;
+        font-size: 0.65rem;
+        font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+      body[data-theme="light"] .udhar-bnav-badge {
+        background: #15803d !important;
+      }
+      .udhar-demo-btn {
+        appearance: none;
+        width: 100%;
+        margin-top: 8px;
+        padding: 10px 12px;
+        border: 1px dashed #10b981;
+        background: rgba(16, 185, 129, 0.08);
+        color: #10b981;
+        font-size: 0.84rem;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .udhar-invite-wrap {
+        margin: 8px 0 10px;
+      }
+      .udhar-invite-input {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 9px 11px;
+        border: 1px solid #334155;
+        font-size: 0.85rem;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  function syncHeaderAndLoginControls() {
     document.querySelectorAll("#udharThemeToggleBtn").forEach((el) => el.remove());
-    document.getElementById("udharGstControlRow")?.remove();
 
     const appEl = document.getElementById("app");
     if (!appEl) return;
 
     const logoutBtn = document.getElementById("signOutBtn");
     const header = logoutBtn ? logoutBtn.closest("header, .topbar, .app-header, div") : appEl.querySelector("header");
-    if (!header || header.querySelector("#udharHdrThemeBtn")) return;
-
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.id = "udharHdrThemeBtn";
-    btn.className = "udhar-hdr-toggle";
-    btn.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const cur = document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
-      applyTheme(cur === "light" ? "dark" : "light");
-    });
-
-    if (logoutBtn && logoutBtn.parentElement) {
-      logoutBtn.parentElement.insertBefore(btn, logoutBtn);
-      const topRow = logoutBtn.closest("header") || logoutBtn.parentElement.parentElement;
-      if (topRow) topRow.classList.add("app-header");
-    } else {
-      header.appendChild(btn);
+    if (header && !header.querySelector("#udharHdrThemeBtn")) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.id = "udharHdrThemeBtn";
+      btn.className = "udhar-hdr-toggle";
+      btn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const cur = document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+        applyTheme(cur === "light" ? "dark" : "light");
+      });
+      if (logoutBtn && logoutBtn.parentElement) {
+        logoutBtn.parentElement.insertBefore(btn, logoutBtn);
+        const topRow = logoutBtn.closest("header") || logoutBtn.parentElement.parentElement;
+        if (topRow) topRow.classList.add("app-header");
+      } else {
+        header.appendChild(btn);
+      }
     }
 
     const saved = (() => {
       try { return localStorage.getItem(THEME_KEY) || "dark"; } catch { return "dark"; }
     })();
     applyTheme(saved);
-  }
-
-  function renderPersonalStatement() {
-    const uid = state?.session?.userId;
-    const allDebts = Array.isArray(state?.debts) ? state.debts : [];
-    // Strictly show only entries involving the logged-in user (their owe / debt or paid by them)
-    const myDebts = uid
-      ? allDebts.filter((d) => d && (d.debtorId === uid || d.payerId === uid))
-      : [];
-    const fmt = (n) => (typeof formatRupees === "function" ? formatRupees(n) : String(Math.round((Number(n) || 0) * 100) / 100));
-
-    return `
-      <div style="padding-bottom:78px;">
-        <div class="section-bar">
-          <h2>My History</h2>
-          <span style="font-size:0.78rem; color:#64748b;">${myDebts.length} entries</span>
-        </div>
-        ${myDebts.length
-          ? myDebts.map((d) => {
-              const payerName = typeof getMemberName === "function" ? getMemberName(d.payerId) : d.payerId;
-              const debtorName = typeof getMemberName === "function" ? getMemberName(d.debtorId) : d.debtorId;
-              const isSettled = d.status === "settled";
-              const iOwe = d.debtorId === uid && d.payerId !== uid;
-              const labelKind = iOwe ? "You Owe" : "Owed to You";
-              const color = isSettled ? "#16a34a" : iOwe ? "#dc2626" : "#0284c7";
-              return `
-                <div class="line-block" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-                  <div>
-                    <div style="font-weight:600; font-size:0.9rem;">${escapeHtml(d.title || "Shared Bill")}</div>
-                    <div style="font-size:0.78rem; color:#64748b;">${labelKind} · ${escapeHtml(debtorName)} → ${escapeHtml(payerName)} · ${escapeHtml(d.createdAt || "")}</div>
-                  </div>
-                  <div style="text-align:right;">
-                    <div style="font-weight:700; color:${color};">${iOwe ? "-" : "+"}₹${fmt(d.amount)}</div>
-                    <div style="font-size:0.72rem; color:#64748b;">${isSettled ? "Settled" : "Pending"}</div>
-                  </div>
-                </div>
-              `;
-            }).join("")
-          : `<div class="line-block" style="color:#64748b; font-size:0.86rem;">No personal debts or history yet.</div>`
-        }
-      </div>
-    `;
-  }
-
-  function syncChrome() {
-placeThemeToggleInHeader();
 
     if (typeof state === "undefined" || !state || !state.session || !state.session.loggedIn) {
       document.getElementById("udharBottomNav")?.remove();
 
-      const appEl = document.getElementById("app");
-      if (appEl && !appEl.querySelector("#udharLoginDemoBtn")) {
+      const loginBtn = document.getElementById("memberLoginBtn");
+      if (loginBtn && loginBtn.parentElement && !document.getElementById("udharInviteWrap")) {
+        const wrap = document.createElement("div");
+        wrap.id = "udharInviteWrap";
+        wrap.className = "udhar-invite-wrap";
+        wrap.innerHTML = `
+          <label for="udharRoomInviteInput" style="display:block; font-size:0.78rem; margin-bottom:4px;">Room Invite Code (for new members only)</label>
+          <input id="udharRoomInviteInput" class="udhar-invite-input" type="text" placeholder="Enter room invite code" autocomplete="off" />
+        `;
+        loginBtn.parentElement.insertBefore(wrap, loginBtn);
+      }
+
+      if (!appEl.querySelector("#udharLoginDemoBtn")) {
         const anchor = document.getElementById("memberLoginBtn") || appEl.querySelector("button");
         const demoBtn = document.createElement("button");
         demoBtn.type = "button";
@@ -2636,13 +2670,57 @@ placeThemeToggleInHeader();
     }
 
     document.getElementById("udharLoginDemoBtn")?.remove();
+    document.getElementById("udharInviteWrap")?.remove();
 
+    // Only show the You Owe / Owed to You summary strip on the Dues tab
     const activeTab = state.activeTab || "split";
-    const appEl = document.getElementById("app");
-    if (appEl && activeTab === "statement") {
+    for (const node of appEl.querySelectorAll("div, section")) {
+      const txt = (node.textContent || "").trim();
+      if (txt.startsWith("You Owe") && txt.includes("Owed to You") && txt.length < 140) {
+        node.style.display = activeTab === "dues" ? "" : "none";
+        break;
+      }
+    }
+
+    // Personal-only statement when on the statement tab
+    if (activeTab === "statement") {
       const target = appEl.querySelector("main") || appEl.querySelector(".tab-panel") || appEl;
       if (target && !target.querySelector("[data-udhar-personal-stmt]")) {
-        target.innerHTML = `<div data-udhar-personal-stmt="1">${renderPersonalStatement()}</div>`;
+        const uid = state.session.userId;
+        const myDebts = uid
+          ? (Array.isArray(state.debts) ? state.debts : []).filter((d) => d && (d.debtorId === uid || d.payerId === uid))
+          : [];
+        const fmt = (n) => (typeof formatRupees === "function" ? formatRupees(n) : String(Math.round((Number(n) || 0) * 100) / 100));
+        target.innerHTML = `
+          <div data-udhar-personal-stmt="1" style="padding-bottom:78px;">
+            <div class="section-bar">
+              <h2>My History</h2>
+              <span style="font-size:0.78rem; color:#64748b;">${myDebts.length} entries</span>
+            </div>
+            ${myDebts.length
+              ? myDebts.map((d) => {
+                  const payerName = typeof getMemberName === "function" ? getMemberName(d.payerId) : d.payerId;
+                  const debtorName = typeof getMemberName === "function" ? getMemberName(d.debtorId) : d.debtorId;
+                  const isSettled = d.status === "settled";
+                  const iOwe = d.debtorId === uid && d.payerId !== uid;
+                  const color = isSettled ? "#16a34a" : iOwe ? "#dc2626" : "#0284c7";
+                  return `
+                    <div class="line-block" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+                      <div>
+                        <div style="font-weight:600; font-size:0.9rem;">${escapeHtml(d.title || "Shared Bill")}</div>
+                        <div style="font-size:0.78rem; color:#64748b;">${iOwe ? "You Owe" : "Owed to You"} · ${escapeHtml(debtorName)} → ${escapeHtml(payerName)} · ${escapeHtml(d.createdAt || "")}</div>
+                      </div>
+                      <div style="text-align:right;">
+                        <div style="font-weight:700; color:${color};">${iOwe ? "-" : "+"}₹${fmt(d.amount)}</div>
+                        <div style="font-size:0.72rem; color:#64748b;">${isSettled ? "Settled" : "Pending"}</div>
+                      </div>
+                    </div>
+                  `;
+                }).join("")
+              : `<div class="line-block" style="color:#64748b; font-size:0.86rem;">No personal debts or history yet.</div>`
+            }
+          </div>
+        `;
       }
     }
 
@@ -2686,6 +2764,73 @@ placeThemeToggleInHeader();
     `).join("");
   }
 
+  const origAlert = window.alert.bind(window);
+  if (!window.__udharInviteGuardInstalled) {
+    window.__udharInviteGuardInstalled = true;
+    document.addEventListener(
+      "click",
+      async (e) => {
+        const btn = e.target instanceof Element ? e.target.closest("#memberLoginBtn") : null;
+        if (!btn || btn.dataset.verifiedPass === "1" || typeof state === "undefined" || !state) return;
+
+        const email = (document.getElementById("authEmailInput")?.value || "").trim().toLowerCase();
+        if (!email || !email.includes("@")) return;
+
+        e.preventDefault();
+        e.stopImmediatePropagation();
+
+        let isRegistered =
+          Array.isArray(state.members) &&
+          state.members.some((m) => m && (m.email || "").trim().toLowerCase() === email);
+
+        if (!isRegistered && typeof refreshFromCloudOnce === "function") {
+          try {
+            await refreshFromCloudOnce();
+            isRegistered =
+              Array.isArray(state.members) &&
+              state.members.some((m) => m && (m.email || "").trim().toLowerCase() === email);
+          } catch {}
+        }
+
+        if (!isRegistered && typeof cloudDocRef !== "undefined" && cloudDocRef) {
+          try {
+            const userSnap = await getDoc(doc(cloudDocRef.firestore, "udhar_users", email));
+            if (userSnap.exists()) {
+              isRegistered = true;
+              const uData = userSnap.data() || {};
+              if (!state.members.some((m) => m && (m.email || "").trim().toLowerCase() === email)) {
+                state.members.push(
+                  makeMemberRecord({
+                    id: uData.id,
+                    userId: uData.userId || sanitizeHandle(email.split("@")[0]),
+                    name: uData.name || email.split("@")[0],
+                    email,
+                    role: email === ADMIN_EMAIL ? "admin" : (uData.role || "member"),
+                    upiId: uData.upiId || "",
+                    avatarDataUrl: uData.avatarDataUrl || "",
+                  })
+                );
+              }
+            }
+          } catch {}
+        }
+
+        if (!isRegistered) {
+          const codeVal = (document.getElementById("udharRoomInviteInput")?.value || "").trim().toUpperCase();
+          if (codeVal !== ROOM_INVITE_CODE) {
+            origAlert("This email is not registered in this room yet. Enter the Room Invite Code or ask the Admin to add you.");
+            return;
+          }
+        }
+
+        btn.dataset.verifiedPass = "1";
+        btn.click();
+        delete btn.dataset.verifiedPass;
+      },
+      true
+    );
+  }
+
   if (typeof persistAndSync === "function" && !window.__udharDemoPersistGuard) {
     window.__udharDemoPersistGuard = true;
     const origPersist = persistAndSync;
@@ -2699,151 +2844,23 @@ placeThemeToggleInHeader();
     };
   }
 
-  if (typeof render === "function" && !window.__udharCleanChromeWrapped) {
-    window.__udharCleanChromeWrapped = true;
+  if (typeof render === "function" && !window.__udharRefinedRenderWrapped) {
+    window.__udharRefinedRenderWrapped = true;
     const origRender = render;
-    render = function wrappedRender(...args) {
+    render = function wrappedRefinedRender(...args) {
       const out = origRender.apply(this, args);
-      syncChrome();
+      syncHeaderAndLoginControls();
       return out;
     };
   }
 
-  syncChrome();
+  syncHeaderAndLoginControls();
 }
 
 if (typeof window !== "undefined") {
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", initCleanUdharChrome, { once: true });
+    document.addEventListener("DOMContentLoaded", initRefinedUdharUi, { once: true });
   } else {
-    initCleanUdharChrome();
-  }
-}
-
-
-function initHighContrastAndRoomGuard() {
-  const ROOM_INVITE_CODE = "HOSTEL2026";
-  const THEME_KEY = "udhar_theme_mode_v1";
-
-  let style = document.getElementById("udharContrastGuardStyle");
-  if (!style) {
-    style = document.createElement("style");
-    style.id = "udharContrastGuardStyle";
-    style.textContent = `
-      body[data-theme="light"] .progress-label,
-      body[data-theme="light"] .bar-label,
-      body[data-theme="light"] [class*="progress"] span,
-      body[data-theme="light"] [class*="bar"] span {
-        color: #0f172a !important;
-        font-weight: 600 !important;
-      }
-      body[data-theme="light"] .muted,
-      body[data-theme="light"] .text-muted,
-      body[data-theme="light"] small {
-        color: #334155 !important;
-      }
-      body[data-theme="light"] button,
-      body[data-theme="light"] .btn {
-        color: #0f172a;
-      }
-      body[data-theme="light"] .btn-primary,
-      body[data-theme="light"] button.primary {
-        color: #ffffff !important;
-        background: #15803d !important;
-        border-color: #15803d !important;
-      }
-      .udhar-invite-box {
-        margin-top: 8px;
-        margin-bottom: 10px;
-      }
-      .udhar-invite-input {
-        width: 100%;
-        box-sizing: border-box;
-        padding: 9px 11px;
-        border-radius: 8px;
-        border: 1px solid #334155;
-        font-size: 0.85rem;
-      }
-      body[data-theme="light"] .udhar-invite-input {
-        background: #f8faf9 !important;
-        color: #0f172a !important;
-        border-color: #94a3b8 !important;
-      }
-    `;
-    document.head.appendChild(style);
-  }
-
-  // Add optional/required room invite code input on login screen for new external signups
-  function ensureInviteInput() {
-    if (typeof state !== "undefined" && state?.session?.loggedIn) {
-      document.getElementById("udharInviteWrap")?.remove();
-      return;
-    }
-    const loginBtn = document.getElementById("memberLoginBtn");
-    if (!loginBtn || !loginBtn.parentElement || document.getElementById("udharInviteWrap")) return;
-
-    const wrap = document.createElement("div");
-    wrap.id = "udharInviteWrap";
-    wrap.className = "udhar-invite-box";
-    wrap.innerHTML = `
-      <label for="udharRoomInviteInput" style="display:block; font-size:0.78rem; margin-bottom:4px;">Room Invite Code (required for new members)</label>
-      <input id="udharRoomInviteInput" class="udhar-invite-input" type="text" placeholder="Enter room invite code" autocomplete="off" />
-    `;
-    loginBtn.parentElement.insertBefore(wrap, loginBtn);
-  }
-
-  // Intercept new member registration so random emails on public GitHub Pages cannot auto-join hostel-circle
-  const origAlert = window.alert.bind(window);
-  if (!window.__udharInviteGuardInstalled) {
-    window.__udharInviteGuardInstalled = true;
-    document.addEventListener(
-      "click",
-      (e) => {
-        const btn = e.target instanceof Element ? e.target.closest("#memberLoginBtn") : null;
-        if (!btn || typeof state === "undefined" || !state) return;
-
-        const emailInput = document.getElementById("authEmailInput");
-        const email = (emailInput?.value || "").trim().toLowerCase();
-        if (!email || !email.includes("@")) return;
-
-        const alreadyMember = Array.isArray(state.members) &&
-          state.members.some((m) => m && (m.email || "").trim().toLowerCase() === email);
-
-        if (!alreadyMember) {
-          const codeVal = (document.getElementById("udharRoomInviteInput")?.value || "").trim().toUpperCase();
-          if (codeVal !== ROOM_INVITE_CODE) {
-            e.preventDefault();
-            e.stopImmediatePropagation();
-            origAlert("New accounts require a valid Room Invite Code to join this hostel room. Use Try Local Demo (No Firebase Save) to test locally.");
-          }
-        }
-      },
-      true
-    );
-  }
-
-  ensureInviteInput();
-
-  if (typeof render === "function" && !window.__udharContrastGuardRenderWrapped) {
-    window.__udharContrastGuardRenderWrapped = true;
-    const prevRender = render;
-    render = function wrappedContrastRender(...args) {
-      const r = prevRender.apply(this, args);
-      ensureInviteInput();
-      const saved = (() => {
-        try { return localStorage.getItem(THEME_KEY) || "dark"; } catch { return "dark"; }
-      })();
-      document.documentElement.setAttribute("data-theme", saved);
-      document.body.setAttribute("data-theme", saved);
-      return r;
-    };
-  }
-}
-
-if (typeof window !== "undefined") {
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", initHighContrastAndRoomGuard, { once: true });
-  } else {
-    initHighContrastAndRoomGuard();
+    initRefinedUdharUi();
   }
 }
