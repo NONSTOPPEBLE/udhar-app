@@ -28,6 +28,7 @@ function makeEmptyDraft(members) {
         name: "",
         qty: 1,
         price: 0,
+        showQty: false,
         participants: members.map((m) => m.id),
       },
     ],
@@ -646,28 +647,35 @@ function renderSplitTab() {
     0
   );
 
+  const presets = ["Chai & Snacks", "Dinner", "Travel", "Groceries"];
+  const segColors = ["#ec4899", "#10b981", "#38bdf8", "#f59e0b", "#a78bfa", "#fb7185"];
+
   return `
     <div>
       <div class="section-bar">
-        <h2>Split Bill</h2>
-        <span>\u20B9${round2(grandTotal)} total</span>
+        <h2>Quick Split</h2>
+        <span style="color:var(--text-primary); font-weight:700;">\u20B9${round2(grandTotal)}</span>
+      </div>
+
+      <div class="preset-row">
+        ${presets.map((p) => '<button type="button" class="preset-pill ' + (localDraft.title === p ? "active" : "") + '" data-preset-title="' + p + '">' + p + "</button>").join("")}
       </div>
 
       <div class="grid-2" style="margin-bottom:8px;">
         <div class="field-group">
-          <label for="billTitle">Title</label>
-          <input id="billTitle" type="text" value="${localDraft.title || ""}" placeholder="Canteen, dinner, cab" />
+          <label for="billTitle">Bill Title</label>
+          <input id="billTitle" type="text" value="${localDraft.title || ""}" placeholder="What was this for?" />
         </div>
         <div class="field-group">
-          <label for="billPayer">Paid by</label>
+          <label for="billPayer">Paid By</label>
           <select id="billPayer">
-            ${state.members.map((m) => '<option value="' + m.id + '" ' + (m.id === localDraft.payerId ? "selected" : "") + '>' + m.name + '</option>').join("")}
+            ${state.members.map((m) => '<option value="' + m.id + '" ' + (m.id === localDraft.payerId ? "selected" : "") + '>' + m.name + "</option>").join("")}
           </select>
         </div>
       </div>
 
-      <div class="field-group" style="max-width:220px;">
-        <label for="billDue">Settle by</label>
+      <div class="field-group" style="max-width:210px;">
+        <label for="billDue">Due Date</label>
         <input id="billDue" type="date" value="${localDraft.dueDate || ""}" />
       </div>
 
@@ -676,26 +684,33 @@ function renderSplitTab() {
           const lineTotal = round2((Number(item.qty) || 1) * (Number(item.price) || 0));
           const perHead = item.participants.length ? round2(lineTotal / item.participants.length) : 0;
           const allPicked = item.participants.length === state.members.length;
+          const showQty = Boolean(item.showQty) || Number(item.qty) > 1;
 
           return `
             <div class="line-block">
-              <div class="grid-2" style="grid-template-columns: 1.4fr 0.6fr 0.9fr; gap:8px; align-items:end;">
+              <div style="display:grid; grid-template-columns: ${showQty ? "1.4fr 0.6fr 0.9fr" : "1.6fr 1fr"}; gap:8px; align-items:end;">
                 <div class="field-group" style="margin-bottom:6px;">
-                  <label>Item</label>
-                  <input type="text" data-item-name="${idx}" value="${item.name || ""}" placeholder="Item name" />
+                  <label>Item #${idx + 1}</label>
+                  <input type="text" data-item-name="${idx}" value="${item.name || ""}" placeholder="e.g. Samosa, Cab" />
                 </div>
+                ${
+                  showQty
+                    ? `
+                      <div class="field-group" style="margin-bottom:6px;">
+                        <label>Qty</label>
+                        <input type="number" min="1" data-item-qty="${idx}" value="${item.qty}" />
+                      </div>
+                    `
+                    : ""
+                }
                 <div class="field-group" style="margin-bottom:6px;">
-                  <label>Qty</label>
-                  <input type="number" min="1" data-item-qty="${idx}" value="${item.qty}" />
-                </div>
-                <div class="field-group" style="margin-bottom:6px;">
-                  <label>Rate (\u20B9)</label>
+                  <label>${showQty ? "Rate (\u20B9)" : "Amount (\u20B9)"}</label>
                   <input type="number" min="0" step="1" data-item-price="${idx}" value="${item.price}" />
                 </div>
               </div>
 
               <div class="chips" style="margin:6px 0;">
-                <button type="button" class="chip ${allPicked ? "selected" : ""}" data-toggle-all="${idx}">All</button>
+                <button type="button" class="chip ${allPicked ? "selected" : ""}" data-toggle-all="${idx}">Everyone</button>
                 ${state.members.map((m) => {
                   const on = item.participants.includes(m.id);
                   return '<span class="chip ' + (on ? "selected" : "") + '" data-toggle-p="' + idx + ":" + m.id + '">' + m.name + "</span>";
@@ -703,8 +718,11 @@ function renderSplitTab() {
               </div>
 
               <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.82rem; color:var(--text-secondary);">
-                <span>\u20B9${lineTotal} \u00B7 \u20B9${perHead}/person</span>
-                ${localDraft.items.length > 1 ? '<button type="button" class="btn btn-ghost btn-sm" data-rm-item="' + idx + '">Remove</button>' : ""}
+                <span><b>\u20B9${lineTotal}</b> total \u00B7 <b>\u20B9${perHead}</b>/head</span>
+                <div style="display:flex; gap:6px;">
+                  ${!showQty ? '<button type="button" class="btn btn-ghost btn-sm" data-enable-qty="' + idx + '">\u00D7 Qty</button>' : ""}
+                  ${localDraft.items.length > 1 ? '<button type="button" class="btn btn-ghost btn-sm" data-rm-item="' + idx + '">Remove</button>' : ""}
+                </div>
               </div>
             </div>
           `;
@@ -712,14 +730,37 @@ function renderSplitTab() {
         .join("")}
 
       <div class="action-row" style="margin-bottom:16px;">
-        <button type="button" class="btn btn-sm" id="addItemBtn">+ Add Line</button>
+        <button type="button" class="btn btn-sm" id="addItemBtn">+ Add Another Item</button>
       </div>
 
       <div class="line-block" style="border-top:1px solid var(--border-strong);">
-        ${state.members.map((m) => '<div style="display:flex; justify-content:space-between; font-size:0.86rem; color:var(--text-secondary); padding:3px 0;"><span>' + m.name + '</span><b>\u20B9' + (totals[m.id] || 0) + "</b></div>").join("")}
+        <div style="display:flex; justify-content:space-between; font-size:0.84rem; color:var(--text-secondary);">
+          <span>Live Split Distribution</span>
+          <b>\u20B9${round2(grandTotal)}</b>
+        </div>
+
+        <div class="split-bar-track" aria-hidden="true">
+          ${state.members
+            .map((m, i) => {
+              const share = totals[m.id] || 0;
+              const pct = grandTotal > 0 ? (share / grandTotal) * 100 : 0;
+              return pct > 0
+                ? '<div class="split-bar-seg" style="width:' + pct + '%; background:' + segColors[i % segColors.length] + ';"></div>'
+                : "";
+            })
+            .join("")}
+        </div>
+
+        ${state.members
+          .map((m, i) => {
+            const share = totals[m.id] || 0;
+            const dot = '<span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:' + segColors[i % segColors.length] + '; margin-right:6px;"></span>';
+            return '<div style="display:flex; justify-content:space-between; font-size:0.86rem; color:var(--text-secondary); padding:3px 0;"><span>' + dot + m.name + (m.id === localDraft.payerId ? " (paid)" : "") + "</span><b>\u20B9" + share + "</b></div>";
+          })
+          .join("")}
       </div>
 
-      <button type="button" class="btn btn-primary" id="saveSplitBtn">Save Bill</button>
+      <button type="button" class="btn btn-primary" id="saveSplitBtn">Create & Share Split</button>
     </div>
   `;
 }
@@ -829,20 +870,24 @@ function renderProfileGraphs(userId) {
   const wRecv = Math.round((stats.receivedFromOthers / maxVal) * 100);
   const wDebt = Math.round((stats.currentDebt / maxVal) * 100);
 
+  const history = state.debts
+    .filter((d) => d.payerId === userId || d.debtorId === userId)
+    .slice(0, 12);
+
   return `
     <div class="line-block" style="margin-top:18px;">
       <div class="section-bar" style="margin-top:0;">
-        <h2>Your Ledger Breakdown</h2>
-        <span>Profile overview</span>
+        <h2>Activity & Settlement Graph</h2>
+        <span>Your history</span>
       </div>
 
       <div class="summary-strip" style="margin-bottom:14px;">
         <div class="stat-item">
-          <div class="stat-label">Whole Bills Paid</div>
+          <div class="stat-label">Paid Whole Bills</div>
           <div class="stat-value">\u20B9${stats.paidWholeTotal}</div>
         </div>
         <div class="stat-item">
-          <div class="stat-label">Sent / Settled to You</div>
+          <div class="stat-label">Sent to You</div>
           <div class="stat-value get">\u20B9${stats.receivedFromOthers}</div>
         </div>
         <div class="stat-item">
@@ -851,7 +896,7 @@ function renderProfileGraphs(userId) {
         </div>
       </div>
 
-      <svg viewBox="0 0 360 108" width="100%" role="img" aria-label="Ledger comparison bars" style="display:block; overflow:visible;">
+      <svg viewBox="0 0 360 108" width="100%" role="img" aria-label="Activity comparison bars" style="display:block; overflow:visible; margin-bottom:18px;">
         <text x="0" y="16" fill="#cbd5e1" font-size="12" font-weight="600">Paid Whole Bills (\u20B9${stats.paidWholeTotal})</text>
         <rect x="0" y="22" width="360" height="8" rx="4" fill="#1b222c" />
         <rect x="0" y="22" width="${Math.max(wPaid * 3.6, stats.paidWholeTotal > 0 ? 10 : 0)}" height="8" rx="4" fill="#f1f5f9" />
@@ -864,6 +909,38 @@ function renderProfileGraphs(userId) {
         <rect x="0" y="94" width="360" height="8" rx="4" fill="#1b222c" />
         <rect x="0" y="94" width="${Math.max(wDebt * 3.6, stats.currentDebt > 0 ? 10 : 0)}" height="8" rx="4" fill="#ec4899" />
       </svg>
+
+      <div class="section-bar" style="margin-top:8px;">
+        <h2>Transaction History</h2>
+        <span>${history.length} recent</span>
+      </div>
+
+      ${
+        history.length
+          ? history
+              .map((h) => {
+                const incoming = h.payerId === userId;
+                const peer = incoming ? getMemberName(h.debtorId) : getMemberName(h.payerId);
+                return `
+                  <div class="history-item">
+                    <div>
+                      <div style="font-weight:600;">${h.title}</div>
+                      <div style="font-size:0.76rem; color:var(--text-muted);">
+                        ${incoming ? "From " + peer : "To " + peer} \u00B7 ${h.createdAt || "Recent"}
+                      </div>
+                    </div>
+                    <div style="text-align:right;">
+                      <div style="font-weight:700; color:${incoming ? "var(--ok)" : "var(--accent)"};">
+                        ${incoming ? "+" : "-"}\u20B9${h.amount}
+                      </div>
+                      <div style="font-size:0.72rem; color:var(--text-muted);">${h.status === "settled" ? "Settled" : "Open"}</div>
+                    </div>
+                  </div>
+                `;
+              })
+              .join("")
+          : '<div style="font-size:0.84rem; color:var(--text-muted);">No split history yet.</div>'
+      }
     </div>
   `;
 }
@@ -1192,6 +1269,23 @@ function bindMainEvents(activeUser, isAdmin) {
     state.session = { ...defaultState.session, stage: "auth" }; menuOpen = false;
     saveLocalOnly();
     render();
+  });
+
+  document.querySelectorAll("[data-preset-title]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      localDraft.title = btn.dataset.presetTitle;
+      saveUserDraft();
+      render();
+    });
+  });
+
+  document.querySelectorAll("[data-enable-qty]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.dataset.enableQty);
+      localDraft.items[idx].showQty = true;
+      saveUserDraft();
+      render();
+    });
   });
 
   document.getElementById("billTitle")?.addEventListener("input", (e) => {
