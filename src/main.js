@@ -2040,25 +2040,86 @@ function initThemeDemoAndUpiExample() {
       styleEl.id = "udharLightThemeStyle";
       styleEl.textContent = `
         html[data-theme="light"], body[data-theme="light"] {
-          background-color: #f4f6f9 !important;
+          --bg-canvas: #f3f6f4 !important;
+          --bg-surface: #ffffff !important;
+          --bg-card: #ffffff !important;
+          --bg-elevated: #eef3f0 !important;
+          --text-primary: #0f172a !important;
+          --text-secondary: #334155 !important;
+          --text-muted: #64748b !important;
+          --border: #d8e2dc !important;
+          --border-strong: #cbd5e1 !important;
+          --accent: #15803d !important;
+          background-color: #f3f6f4 !important;
           color: #0f172a !important;
         }
-        body[data-theme="light"] .line-block,
-        body[data-theme="light"] .udhar-stmt-card {
+        body[data-theme="light"] header,
+        body[data-theme="light"] .topbar,
+        body[data-theme="light"] .app-header,
+        body[data-theme="light"] #app > div > header,
+        body[data-theme="light"] #app > header {
           background: #ffffff !important;
           color: #0f172a !important;
-          border-color: #cbd5e1 !important;
+          border-bottom: 1px solid #d8e2dc !important;
+        }
+        body[data-theme="light"] header *,
+        body[data-theme="light"] .topbar *,
+        body[data-theme="light"] .app-header * {
+          color: #0f172a !important;
+        }
+        body[data-theme="light"] #hamburgerBtn,
+        body[data-theme="light"] #signOutBtn,
+        body[data-theme="light"] .udhar-hdr-toggle {
+          background: #eef3f0 !important;
+          color: #0f172a !important;
+          border: 1px solid #cbd5e1 !important;
+        }
+        body[data-theme="light"] label {
+          color: #334155 !important;
+          font-weight: 600 !important;
+        }
+        body[data-theme="light"] .preset-pill,
+        body[data-theme="light"] .chip,
+        body[data-theme="light"] .btn-ghost {
+          background: #ffffff !important;
+          color: #1e293b !important;
+          border: 1px solid #cbd5e1 !important;
+        }
+        body[data-theme="light"] .preset-pill.active,
+        body[data-theme="light"] .chip.selected,
+        body[data-theme="light"] .btn-primary {
+          background: #15803d !important;
+          color: #ffffff !important;
+          border-color: #15803d !important;
+        }
+        body[data-theme="light"] .line-block,
+        body[data-theme="light"] .card,
+        body[data-theme="light"] .panel {
+          background: #ffffff !important;
+          color: #0f172a !important;
+          border: 1px solid #d8e2dc !important;
+          box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
+        }
+        body[data-theme="light"] input,
+        body[data-theme="light"] select,
+        body[data-theme="light"] textarea {
+          background: #f8faf9 !important;
+          color: #0f172a !important;
+          border: 1px solid #cbd5e1 !important;
         }
         body[data-theme="light"] .udhar-bottom-nav {
-          background: rgba(255, 255, 255, 0.96) !important;
-          border-top-color: #cbd5e1 !important;
+          background: rgba(255, 255, 255, 0.98) !important;
+          border-top: 1px solid #d8e2dc !important;
         }
         body[data-theme="light"] .udhar-bnav-btn {
           color: #475569 !important;
         }
         body[data-theme="light"] .udhar-bnav-btn.active {
-          color: #db2777 !important;
-          background: rgba(219, 39, 119, 0.1) !important;
+          color: #15803d !important;
+          background: rgba(21, 128, 61, 0.12) !important;
+        }
+        body[data-theme="light"] .udhar-bnav-badge {
+          background: #15803d !important;
         }
         .udhar-theme-toggle-btn {
           appearance: none;
@@ -2432,6 +2493,8 @@ function initCleanUdharChrome() {
 
     if (logoutBtn && logoutBtn.parentElement) {
       logoutBtn.parentElement.insertBefore(btn, logoutBtn);
+      const topRow = logoutBtn.closest("header") || logoutBtn.parentElement.parentElement;
+      if (topRow) topRow.classList.add("app-header");
     } else {
       header.appendChild(btn);
     }
