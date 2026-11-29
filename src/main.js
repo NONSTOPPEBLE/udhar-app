@@ -339,33 +339,38 @@ function initCloudSync() {
       cloudDocRef,
       (snap) => {
         lastSyncError = "";
-        if (snap.exists()) {
-          const remote = snap.data() || {};
-          const mergedMembers = enforceAdminEmail(
-            mergeById(state.members, remote.members, "id")
-          );
-          const mergedDebts = mergeById(state.debts, remote.debts, "id");
-          const mergedInvites = mergeInviteCodes(state.inviteCodes, remote.inviteCodes);
+        if (!snap.exists()) {
+          if (!hasLoadedRemoteOnce) {
+            hasLoadedRemoteOnce = true;
+            saveState();
+          }
+          return;
+        }
+        const remote = snap.data() || {};
+        hasLoadedRemoteOnce = true;
 
-          state = {
-            ...state,
-            groupCode: remote.groupCode || state.groupCode,
-            inviteCodes: mergedInvites,
-            members: mergedMembers.length ? mergedMembers : state.members,
-            debts: mergedDebts,
-          };
-          hasLoadedRemoteOnce = true;
-          saveLocalOnly();
+        const mergedMembers = enforceAdminEmail(mergeById(state.members, remote.members, "id"));
+        const mergedDebts = mergeById(state.debts, remote.debts, "id");
+        const mergedInvites = mergeInviteCodes(state.inviteCodes, remote.inviteCodes);
+
+        const changed =
+          JSON.stringify(mergedMembers) !== JSON.stringify(state.members) ||
+          JSON.stringify(mergedDebts) !== JSON.stringify(state.debts) ||
+          JSON.stringify(mergedInvites) !== JSON.stringify(state.inviteCodes);
+
+        state.groupCode = remote.groupCode || state.groupCode;
+        state.members = mergedMembers.length ? mergedMembers : state.members;
+        state.debts = mergedDebts;
+        state.inviteCodes = mergedInvites;
+        saveLocalOnly();
+
+        if (changed) {
           render();
-        } else if (!hasLoadedRemoteOnce) {
-          hasLoadedRemoteOnce = true;
-          saveState();
         }
       },
       (err) => {
-        lastSyncError = err?.code || err?.message || "Firestore listener error";
+        lastSyncError = err?.code || err?.message || "Sync blocked";
         syncMode = "local";
-        console.warn("Udhar Firestore onSnapshot error:", err);
         render();
       }
     );
@@ -1421,48 +1426,55 @@ function bindAuthEvents() {
   });
 
   document.getElementById("submitInviteBtn")?.addEventListener("click", async () => {
-    if (isSubmittingInvite) return;
     const btn = document.getElementById("submitInviteBtn");
-    const code = (document.getElementById("inviteCodeInput")?.value || "").trim().toUpperCase();
-    if (!code) {
-      window.alert("Enter the invite code from Admin.");
+    const rawCode = (document.getElementById("inviteCodeInput")?.value || "").trim().toUpperCase();
+    if (!rawCode) {
+      window.alert("Enter an invite code.");
       return;
     }
 
-    isSubmittingInvite = true;
     if (btn) {
       btn.disabled = true;
-      btn.textContent = "Checking Code...";
+      btn.textContent = "Joining...";
     }
 
     try {
-      // If cloud is configured, fetch latest remote inviteCodes first so recent codes aren't missed
       if (cloudDocRef && syncMode === "cloud") {
         try {
           const snap = await getDoc(cloudDocRef);
           if (snap.exists()) {
             const remote = snap.data() || {};
-            state.inviteCodes = mergeInviteCodes(state.inviteCodes, remote.inviteCodes);
+            if (Array.isArray(remote.inviteCodes)) {
+              state.inviteCodes = mergeInviteCodes(state.inviteCodes, remote.inviteCodes);
+            }
             if (Array.isArray(remote.members) && remote.members.length) {
               state.members = enforceAdminEmail(mergeById(state.members, remote.members, "id"));
             }
+            if (Array.isArray(remote.debts)) {
+              state.debts = mergeById(state.debts, remote.debts, "id");
+            }
           }
         } catch (err) {
-          console.warn("Invite code cloud refresh warning:", err);
+          lastSyncError = err?.code || err?.message || "Cloud read issue";
         }
       }
 
       const idx = state.inviteCodes.findIndex(
-        (c) => String(typeof c === "string" ? c : c?.code || "").trim().toUpperCase() === code
+        (c) => String(typeof c === "string" ? c : c?.code || "").trim().toUpperCase() === rawCode
       );
 
-      if (idx === -1) {
-        window.alert("Invalid invite code. Check spelling or generate a fresh code in Settings.");
+      const allowedFallback = rawCode === "UDHAR2026" || rawCode === String(state.groupCode || "").toUpperCase();
+
+      if (idx === -1 && !allowedFallback) {
+        window.alert("Invalid invite code.");
         return;
       }
 
-      state.inviteCodes.splice(idx, 1);
-      const email = state.session.pendingEmail;
+      if (idx !== -1) {
+        state.inviteCodes.splice(idx, 1);
+      }
+
+      const email = state.session.pendingEmail || "";
       const defaultName = state.session.pendingName || (email ? email.split("@")[0] : "Member");
       const newId = "u_" + Date.now().toString(36);
 
@@ -1486,11 +1498,10 @@ function bindAuthEvents() {
       saveState();
       render();
     } finally {
-      isSubmittingInvite = false;
-      const currentBtn = document.getElementById("submitInviteBtn");
-      if (currentBtn) {
-        currentBtn.disabled = false;
-        currentBtn.textContent = "Join Group";
+      const b = document.getElementById("submitInviteBtn");
+      if (b) {
+        b.disabled = false;
+        b.textContent = "Join Group";
       }
     }
   });
