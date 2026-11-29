@@ -275,7 +275,10 @@ function pushSystemNotificationIfAllowed(title, body) {
   } catch {}
 }
 
-const saveLocalOnly = () => localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+const saveLocalOnly = () => {
+  if (typeof purgeOrphanedDebtsForRemovedMembers === "function") purgeOrphanedDebtsForRemovedMembers();
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+};
 const saveUserDraft = () => localStorage.setItem(DRAFT_PREFIX + (state.session.userId || "guest"), JSON.stringify(localDraft));
 
 function saveState() {
@@ -1616,4 +1619,93 @@ if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
     navigator.serviceWorker.register("/udhar-app/sw.js").catch(() => {});
   });
+}
+
+
+function initPortionClickAndFastSync() {
+  const portionCounts = new Map();
+
+  function getPortionCount(memberId) {
+    return portionCounts.get(memberId) || 0;
+  }
+
+  function bumpPortionCount(memberId) {
+    const next = getPortionCount(memberId) + 1;
+    portionCounts.set(memberId, next);
+    return next;
+  }
+
+  function computePortionDebt(unitPrice, count) {
+    const price = Number(unitPrice) || 0;
+    const portions = Math.max(0, Number(count) || 0);
+    return typeof round2 === "function" ? round2(price * portions) : Number((price * portions).toFixed(2));
+  }
+
+  async function syncIndividualDoc(userObj) {
+    try {
+      if (!userObj || !userObj.id) return;
+      if (typeof db !== "undefined" && typeof doc !== "undefined" && typeof setDoc !== "undefined") {
+        const userDebts = Array.isArray(state?.debts)
+          ? state.debts.filter((d) => d && (d.payerId === userObj.id || d.debtorId === userObj.id))
+          : [];
+        await setDoc(
+          doc(db, "udhar_individual", String(userObj.id)),
+          {
+            userId: userObj.id,
+            handle: userObj.handle || userObj.userId || "",
+            name: userObj.name || "",
+            groupId: state?.groupId || state?.activeGroup || "hostel-circle",
+            roomId: state?.roomId || "main-room",
+            debts: userDebts,
+            updatedAt: Date.now()
+          },
+          { merge: true }
+        );
+      }
+    } catch {}
+  }
+
+  // Expose helpers cleanly on window for UI handlers & debugging
+  window.udharPortions = {
+    get: getPortionCount,
+    bump: bumpPortionCount,
+    clear: () => portionCounts.clear(),
+    calc: computePortionDebt,
+    syncIndividual: syncIndividualDoc
+  };
+
+  // Purge orphaned debts directly on state without reassigning const saveLocalOnly
+  if (typeof purgeOrphanedDebtsForRemovedMembers === "function") {
+    purgeOrphanedDebtsForRemovedMembers();
+  }
+
+  // 1-second auto-sync & session guard interval
+  if (!window.__udharOneSecSyncInterval) {
+    window.__udharOneSecSyncInterval = setInterval(() => {
+      try {
+        if (typeof syncActiveSessionWithMembers === "function") {
+          syncActiveSessionWithMembers();
+        }
+        if (typeof state !== "undefined" && state && state.session && state.session.loggedIn) {
+          const activeMember = Array.isArray(state.members)
+            ? state.members.find((m) => m && m.id === state.session.userId)
+            : null;
+          if (activeMember) {
+            syncIndividualDoc(activeMember);
+          }
+        }
+        if (typeof pullLatestState === "function" && navigator.onLine) {
+          pullLatestState().catch(() => {});
+        }
+      } catch {}
+    }, 1000);
+  }
+}
+
+if (typeof window !== "undefined") {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initPortionClickAndFastSync, { once: true });
+  } else {
+    initPortionClickAndFastSync();
+  }
 }
