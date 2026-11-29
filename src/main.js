@@ -894,6 +894,7 @@ function renderSplitTab() {
 }
 
 function renderDuesTab(currentUserId, isAdmin) {
+  const showAllGroupDues = Boolean(window.__udharShowAllGroupDues);
   const list = isAdmin ? state.debts : state.debts.filter((d) => d.debtorId === currentUserId || d.payerId === currentUserId);
   if (!list.length) return '<div class="line-block" style="color:var(--text-muted);">No dues involving you right now.</div>';
 
@@ -1846,7 +1847,7 @@ function initBottomNavAndStatement() {
     }
     .udhar-bnav-btn.active {
       color: #ec4899;
-      background: rgba(236, 72, 153, 0.12);
+      background: rgba(16, 185, 129, 0.14);
     }
     .udhar-bnav-badge {
       position: absolute;
@@ -2344,6 +2345,30 @@ if (typeof window !== "undefined") {
 }
 
 
+
+function applyTabFocusAndPrivacy() {
+  if (typeof state === "undefined" || !state || !state.session || !state.session.loggedIn) return;
+  const tab = state.activeTab || "split";
+  const uid = state.session.userId;
+
+  // Hide the "You Owe / Owed to You" top summary block on Split, Profile, Settings, and Statement
+  const appEl = document.getElementById("app");
+  if (appEl) {
+    const blocks = appEl.querySelectorAll("div, section");
+    for (const el of blocks) {
+      const txt = (el.textContent || "").trim();
+      if (
+        txt.startsWith("You Owe") &&
+        txt.includes("Owed to You") &&
+        txt.length < 140
+      ) {
+        el.style.display = tab === "dues" ? "" : "none";
+        break;
+      }
+    }
+  }
+}
+
 function initCleanUdharChrome() {
   const THEME_KEY = "udhar_theme_mode_v1";
   const DEMO_UPI_ID = "9408719207@ybl";
@@ -2601,6 +2626,7 @@ function initCleanUdharChrome() {
   }
 
   function syncChrome() {
+    applyTabFocusAndPrivacy();
     placeThemeToggleInHeader();
 
     if (typeof state === "undefined" || !state || !state.session || !state.session.loggedIn) {
