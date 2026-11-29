@@ -1,11 +1,9 @@
 import QRCode from "qrcode";
 import "./style.css";
-import { initializeApp } from "firebase/app";
-import { getFirestore, doc, getDoc, onSnapshot, setDoc } from "firebase/firestore";
 import {
   getAuth,
   GoogleAuthProvider,
-  signInWithCredential,
+  signInWithPopup,
   sendSignInLinkToEmail,
   isSignInWithEmailLink,
   signInWithEmailLink,
@@ -1742,50 +1740,33 @@ function bindAuthEvents() {
     });
   });
 
-    document.getElementById("googleSignInBtn")?.addEventListener("click", () => {
+      document.getElementById("googleSignInBtn")?.addEventListener("click", async () => {
     if (!firebaseAuth) {
       window.alert("Firebase Auth is not configured yet.");
-      return;
-    }
-    if (!window.google?.accounts?.id) {
-      window.alert("Google Sign-In SDK is still loading. Wait 2 seconds and tap again.");
       return;
     }
     const btn = document.getElementById("googleSignInBtn");
     if (btn) {
       btn.disabled = true;
-      btn.textContent = "Opening Google Account Picker...";
+      btn.textContent = "Connecting to Google...";
     }
-    window.google.accounts.id.initialize({
-      client_id: "750033284553-ehil2a117gplpqu26k8786j76gbpnsqo.apps.googleusercontent.com.apps.googleusercontent.com",
-      callback: async (response) => {
-        try {
-          if (!response?.credential) throw new Error("No Google credential returned.");
-          const cred = GoogleAuthProvider.credential(response.credential);
-          const result = await signInWithCredential(firebaseAuth, cred);
-          if (result?.user) {
-            await handleGoogleUserProfile(result.user);
-          }
-        } catch (err) {
-          window.alert("Google Sign-In error (" + (err?.code || "unknown") + "): " + (err?.message || "Sign-in failed."));
-        } finally {
-          if (btn) {
-            btn.disabled = false;
-            btn.innerHTML = '<span style="color:#4285F4; font-weight:900;">G</span> Continue with Google';
-          }
-        }
-      },
-      ux_mode: "popup",
-    });
-    window.google.accounts.id.prompt((notification) => {
-      if (notification.isNotDisplayed() || notification.isSkippedMoment()) {
-        if (btn) {
-          btn.disabled = false;
-          btn.innerHTML = '<span style="color:#4285F4; font-weight:900;">G</span> Continue with Google';
-        }
-        window.alert("Google prompt dismissed (" + (notification.getNotDisplayedReason?.() || notification.getSkippedReason?.() || "closed") + "). Try again.");
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: "select_account" });
+    try {
+      const result = await signInWithPopup(firebaseAuth, provider);
+      if (result?.user) {
+        await handleGoogleUserProfile(result.user);
       }
-    });
+    } catch (err) {
+      if (err?.code !== "auth/popup-closed-by-user" && err?.code !== "auth/cancelled-popup-request") {
+        window.alert("Google Sign-In error (" + (err?.code || "unknown") + "): " + (err?.message || "Sign-in failed."));
+      }
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = '<span style="color:#4285F4; font-weight:900;">G</span> Continue with Google';
+      }
+    }
   });
 
   document.getElementById("refreshCaptchaBtn")?.addEventListener("click", () => {
