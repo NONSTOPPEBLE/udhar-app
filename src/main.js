@@ -89,6 +89,24 @@ let syncMode = "local";
 let unsubscribeCloud = null;
 let presenceTimer = null;
 let menuOpen = false;
+let captchaChallenge = makeCaptchaChallenge();
+
+function makeCaptchaChallenge() {
+  const a = Math.floor(2 + Math.random() * 8);
+  const b = Math.floor(1 + Math.random() * 8);
+  const useSub = Math.random() < 0.5;
+  const left = useSub ? Math.max(a, b) : a;
+  const right = useSub ? Math.min(a, b) : b;
+  return {
+    prompt: `${left} ${useSub ? "-" : "+"} ${right} = ?`,
+    answer: String(useSub ? left - right : left + right),
+  };
+}
+
+function isCaptchaValid(inputId = "captchaAnswerInput") {
+  const raw = (document.getElementById(inputId)?.value || "").trim();
+  return raw !== "" && raw === captchaChallenge.answer;
+}
 let authChecking = false;
 let subtleAlertText = "";
 let subtleAlertTimer = null;
@@ -997,6 +1015,15 @@ function renderAuthScreen() {
                 <input id="authNameInput" type="text" value="${s.pendingName || ""}" placeholder="Your name" />
               </div>
 
+              
+              <div class="field-group">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                  <label for="captchaAnswerInput">Human Check: <b>${escapeHtml(captchaChallenge.prompt)}</b></label>
+                  <button type="button" class="btn btn-ghost btn-sm" id="refreshCaptchaBtn">Refresh</button>
+                </div>
+                <input id="captchaAnswerInput" type="text" inputmode="numeric" autocomplete="off" placeholder="Enter answer" />
+              </div>
+
               <button type="button" class="btn btn-primary" id="sendOtpBtn">Continue with Email / OTP</button>
             `
             : `
@@ -1008,6 +1035,15 @@ function renderAuthScreen() {
               <div class="field-group">
                 <label for="adminPinInput">4-Digit Admin PIN</label>
                 <input id="adminPinInput" type="password" inputmode="numeric" maxlength="4" placeholder="1234" />
+              </div>
+
+              
+              <div class="field-group">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                  <label for="captchaAnswerInput">Human Check: <b>${escapeHtml(captchaChallenge.prompt)}</b></label>
+                  <button type="button" class="btn btn-ghost btn-sm" id="refreshCaptchaBtn">Refresh</button>
+                </div>
+                <input id="captchaAnswerInput" type="text" inputmode="numeric" autocomplete="off" placeholder="Enter answer" />
               </div>
 
               <button type="button" class="btn btn-primary" id="adminSignInBtn">Sign In as Admin</button>
@@ -1704,7 +1740,18 @@ function bindAuthEvents() {
     }
   });
 
+  document.getElementById("refreshCaptchaBtn")?.addEventListener("click", () => {
+    captchaChallenge = makeCaptchaChallenge();
+    render();
+  });
+
   document.getElementById("sendOtpBtn")?.addEventListener("click", async () => {
+    if (!isCaptchaValid()) {
+      captchaChallenge = makeCaptchaChallenge();
+      render();
+      window.alert("Incorrect CAPTCHA answer. Try the new challenge.");
+      return;
+    }
     if (!firebaseAuth) {
       window.alert("Firebase Auth is not configured. Use Google Sign-In once configured.");
       return;
@@ -1825,6 +1872,12 @@ function bindAuthEvents() {
   });
 
   document.getElementById("adminSignInBtn")?.addEventListener("click", async () => {
+    if (!isCaptchaValid()) {
+      captchaChallenge = makeCaptchaChallenge();
+      render();
+      window.alert("Incorrect CAPTCHA answer. Try the new challenge.");
+      return;
+    }
     const email = (document.getElementById("adminEmailInput")?.value || "")
       .trim()
       .toLowerCase();
