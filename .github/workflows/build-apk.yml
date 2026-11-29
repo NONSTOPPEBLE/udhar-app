@@ -47,8 +47,15 @@ jobs:
           STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_HOME: /tmp/android-sdk
+          ANDROID_SDK_ROOT: /tmp/android-sdk
         run: |
-          mkdir -p /tmp/android-sdk apk-build
+          mkdir -p /tmp/android-sdk/licenses apk-build
+
+          # Pre-accept standard Android SDK license hashes so sdkmanager never skips packages
+          printf "8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n" > /tmp/android-sdk/licenses/android-sdk-license
+          printf "84831b9409646a918e30573bab4c9c91346d8abd\n" > /tmp/android-sdk/licenses/android-sdk-preview-license
+          printf "33b6a2b64607f11b759f320ef9dff4ae5c47d97a\n" > /tmp/android-sdk/licenses/android-googletv-license
+
           cd apk-build
 
           cat << TWEAK > twa-manifest.json
@@ -85,8 +92,8 @@ jobs:
           }
           TWEAK
 
-          yes | bubblewrap update --skipPwaValidation --jdkPath="$JAVA_HOME" --androidSdkPath="/tmp/android-sdk"
-          printf "%s\n%s\ny\n" "$STORE_PASS" "$STORE_PASS" | bubblewrap build --skipPwaValidation --jdkPath="$JAVA_HOME" --androidSdkPath="/tmp/android-sdk"
+          (while true; do echo "y"; done) | bubblewrap update --skipPwaValidation --jdkPath="$JAVA_HOME" --androidSdkPath="/tmp/android-sdk"
+          printf "%s\n%s\ny\ny\ny\n" "$STORE_PASS" "$STORE_PASS" | bubblewrap build --skipPwaValidation --jdkPath="$JAVA_HOME" --androidSdkPath="/tmp/android-sdk"
 
       - name: Package APK + SHA-256 checksum
         run: |
