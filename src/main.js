@@ -81,7 +81,6 @@ const defaultState = {
 
 let state = loadState();
 let localDraft = loadUserDraft(state.session.userId, state.members);
-let issuedOtpCode = "";
 let cloudDocRef = null;
 let cloudDb = null;
 let firebaseAuth = null;
@@ -299,10 +298,6 @@ async function verifyAdminPin(promptText = "Enter your 6-digit Admin Security PI
     window.alert("Incorrect Admin PIN (" + (3 - adminPinAttempts) + " attempts left).");
   }
   return false;
-}
-
-function generateSixDigitOtp() {
-  return String(Math.floor(100000 + Math.random() * 900000));
 }
 
 function generateInviteCode() {
@@ -541,9 +536,27 @@ function connectCloudIfConfigured() {
       }
     });
 
-    // Listen to Firebase Auth state changes so redirect sign-ins never get dropped
+    // Enforce real Firebase Auth token: if localStorage claims loggedIn without a matching verified Firebase user, revoke local session
     onAuthStateChanged(firebaseAuth, async (user) => {
-      if (user && !state.session.loggedIn && state.session.stage === "auth") {
+      if (!user || !user.emailVerified) {
+        if (state.session.loggedIn) {
+          adminUnlockedInMemory = false;
+          state.session = { ...defaultState.session, stage: "auth" };
+          saveLocalOnly();
+          render();
+        }
+        return;
+      }
+      const authedEmail = normalizeEmail(user.email);
+      const currentMember = state.members.find((m) => m.id === state.session.userId);
+      if (state.session.loggedIn && currentMember && normalizeEmail(currentMember.email) !== authedEmail) {
+        adminUnlockedInMemory = false;
+        state.session = { ...defaultState.session, stage: "auth" };
+        saveLocalOnly();
+        render();
+        return;
+      }
+      if (!state.session.loggedIn && state.session.stage === "auth") {
         await handleGoogleUserProfile(user);
       }
     });
@@ -839,9 +852,24 @@ function compressImage(file, maxSize = 260) {
   });
 }
 
+function safeImageSrc(url) {
+  const s = String(url || "").trim();
+  if (s.startsWith("data:image/png;base64,") || s.startsWith("data:image/jpeg;base64,") || s.startsWith("data:image/webp;base64,")) {
+    return s;
+  }
+  if (/^https:\/\//i.test(s)) return escapeHtml(s);
+  return "";
+}
+
+function safeUpiHref(uri) {
+  const s = String(uri || "").trim();
+  return s.startsWith("upi://pay?") ? escapeHtml(s) : "";
+}
+
 function renderAvatar(member) {
   if (member?.avatarDataUrl) {
-    return '<img class="avatar" src="' + member.avatarDataUrl + '" alt="' + member.name + '" />';
+    const safeSrc = safeImageSrc(member.avatarDataUrl);
+    if (safeSrc) return '<img class="avatar" src="' + safeSrc + '" alt="' + escapeHtml(member.name) + '" />';
   }
   const initial = (member?.name || "U").trim().charAt(0).toUpperCase();
   return '<span class="avatar">' + initial + "</span>";
@@ -868,22 +896,15 @@ function renderAuthScreen() {
     return `
       <div class="auth-flow">
         <div class="auth-panel">
-          <div class="auth-title">Verify Email OTP</div>
-          <div class="auth-subtitle">Enter the 6-digit verification code sent to <b>${escapeHtml(s.pendingEmail)}</b>.</div>
-
-          <div class="field-group">
-            <label for="otpInput">6-Digit OTP</label>
-            <input id="otpInput" type="text" inputmode="numeric" maxlength="6" placeholder="000000" style="letter-spacing:0.18em; font-weight:700;" />
-          </div>
-
-          <button type="button" class="btn btn-primary" id="verifyOtpBtn">Verify & Continue</button>
+          <div class="auth-title">Check Your Inbox</div>
+          <div class="auth-subtitle">We sent a cryptographic sign-in link to <b>${escapeHtml(s.pendingEmail)}</b>. Open the link in your email on this device to verify your account.</div>
 
           <div class="otp-note">
-            Demo OTP dispatch code: <span class="otp-code-chip">${issuedOtpCode}</span>
-            <button type="button" class="btn btn-ghost btn-sm" id="resendOtpBtn" style="margin-left:8px;">Resend OTP</button>
+            Didn't receive it? Check Spam or resend the verification link.
+            <button type="button" class="btn btn-ghost btn-sm" id="resendOtpBtn" style="margin-left:8px;">Resend Link</button>
           </div>
 
-          <div style="margin-top:12px;">
+          <div style="margin-top:14px;">
             <button type="button" class="btn btn-ghost btn-sm" id="backToLoginBtn">Use Different Email</button>
           </div>
 
@@ -1037,7 +1058,7 @@ function render() {
           <span class="brand-glyph">U</span>
           <div>
             <div class="brand-name">Udhar</div>
-            <div class="brand-meta">@${activeUser.userId}</div>
+            <div class="brand-meta">@${escapeHtml(activeUser.userId)}</div>
           </div>
         </div>
 
@@ -1061,8 +1082,8 @@ function render() {
     <aside class="nav-drawer ${menuOpen ? "open" : ""}" id="navDrawer" aria-label="Menu">
       <div class="drawer-head">
         <div>
-          <div style="font-weight:700;">${activeUser.name}</div>
-          <div style="font-size:0.78rem; color:var(--text-muted);">@${activeUser.userId}</div>
+          <div style="font-weight:700;">${escapeHtml(activeUser.name)}</div>
+          <div style="font-size:0.78rem; color:var(--text-muted);">@${escapeHtml(activeUser.userId)}</div>
         </div>
         <button type="button" class="hamburger-btn" id="closeDrawerBtn" aria-label="Close menu">\u2715</button>
       </div>
@@ -1356,18 +1377,18 @@ function renderDuesTab(currentUserId, isAdmin) {
               </div>
 
               <div style="font-size:0.8rem; color:var(--text-secondary); margin-top:6px;">
-                ${(d.itemsBreakdown || []).join(" \u00B7 ")}
+                ${(d.itemsBreakdown || []).map((x) => escapeHtml(x)).join(" \u00B7 ")}
               </div>
 
               ${
                 isDebtor && d.status !== "settled" && (upiUri || d.fixedQrDataUrl)
                   ? `
                     <div class="action-row">
-                      ${upiUri ? '<a href="' + upiUri + '" class="btn btn-primary btn-sm">Pay \u20B9' + d.amount + ' using QR / UPI</a>' : ""}
+                      ${safeUpiHref(upiUri) ? '<a href="' + safeUpiHref(upiUri) + '" class="btn btn-primary btn-sm">Pay \u20B9' + Number(d.amount || 0) + ' using QR / UPI</a>' : ""}
                       ${upiId ? '<button type="button" class="btn btn-ghost btn-sm" data-copy-upi="' + upiId + '">Copy UPI ID</button>' : ""}
                     </div>
                     <div class="qr-line">
-                      ${d.fixedQrDataUrl ? '<img src="' + d.fixedQrDataUrl + '" alt="Payment QR" />' : '<img data-qr-img="' + d.id + '" alt="Auto UPI QR" />'}
+                      ${safeImageSrc(d.fixedQrDataUrl) ? '<img src="' + safeImageSrc(d.fixedQrDataUrl) + '" alt="Payment QR" />' : '<img data-qr-img="' + escapeHtml(d.id) + '" alt="Auto UPI QR" />'}
                       <div style="font-size:0.8rem; color:var(--text-secondary);">
                         Scan or tap pay link for exact <b>\u20B9${d.amount}</b> to <b>${getMemberName(d.payerId)}</b>.
                       </div>
@@ -1684,8 +1705,12 @@ function bindAuthEvents() {
   });
 
   document.getElementById("sendOtpBtn")?.addEventListener("click", async () => {
+    if (!firebaseAuth) {
+      window.alert("Firebase Auth is not configured. Use Google Sign-In once configured.");
+      return;
+    }
     const rawIdentifier = (document.getElementById("authEmailInput")?.value || "").trim();
-    const name = (document.getElementById("authNameInput")?.value || "").trim();
+    const name = (document.getElementById("authNameInput")?.value || "").trim().slice(0, 50);
     if (!rawIdentifier) {
       window.alert("Enter your email address or @username.");
       return;
@@ -1698,62 +1723,40 @@ function bindAuthEvents() {
       ? normalizeEmail(rawIdentifier)
       : "";
 
-    if (!resolvedEmail) {
-      window.alert("No account found for @" + normalizeUserId(rawIdentifier) + ". Sign in with your email first.");
+    if (!resolvedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedEmail)) {
+      window.alert("No account found for @" + normalizeUserId(rawIdentifier) + ". Enter a valid email address.");
       return;
     }
 
-    if (firebaseAuth && resolvedEmail.includes("@")) {
-      try {
-        await sendSignInLinkToEmail(firebaseAuth, resolvedEmail, {
-          url: window.location.origin + window.location.pathname,
-          handleCodeInApp: true,
-        });
-        localStorage.setItem(EMAIL_LINK_STORAGE_KEY, resolvedEmail);
-      } catch {}
-    }
-
-    issuedOtpCode = generateSixDigitOtp();
-    state.session.pendingEmail = resolvedEmail;
-    state.session.pendingName = name || matchedMember?.name || "";
-    state.session.stage = "otp";
-    saveLocalOnly();
-    render();
-  });
-
-  document.getElementById("resendOtpBtn")?.addEventListener("click", () => {
-    issuedOtpCode = generateSixDigitOtp();
-    render();
-  });
-
-  document.getElementById("verifyOtpBtn")?.addEventListener("click", () => {
-    const entered = (document.getElementById("otpInput")?.value || "").trim();
-    if (!entered || entered !== issuedOtpCode) {
-      window.alert("OTP does not match. Check the 6-digit code and try again.");
-      return;
-    }
-
-    const email = state.session.pendingEmail;
-    const existing = state.members.find((m) => (m.email || "").toLowerCase() === email);
-
-    if (existing && existing.approved) {
-      if (
-        existing.role === "admin" &&
-        !verifyAdminPin("Enter 4-digit Admin PIN for " + ADMIN_EMAIL + ":")
-      ) {
-        return;
-      }
-      state.session.loggedIn = true;
-      state.session.userId = existing.id;
-      state.session.role = existing.role || "member";
-      state.session.stage = existing.userId ? "auth" : "username";
-      localDraft = loadUserDraft(existing.id, state.members);
+    try {
+      await sendSignInLinkToEmail(firebaseAuth, resolvedEmail, {
+        url: window.location.origin + window.location.pathname,
+        handleCodeInApp: true,
+      });
+      localStorage.setItem(EMAIL_LINK_STORAGE_KEY, resolvedEmail);
+      state.session.pendingEmail = resolvedEmail;
+      state.session.pendingName = name || matchedMember?.name || "";
+      state.session.stage = "otp";
       saveLocalOnly();
       render();
-    } else {
-      state.session.stage = "invite";
-      saveLocalOnly();
+    } catch (err) {
+      window.alert("Could not send sign-in link: " + (err?.message || "Check Firebase Email Link settings."));
+    }
+  });
+
+  document.getElementById("resendOtpBtn")?.addEventListener("click", async () => {
+    const email = normalizeEmail(state.session.pendingEmail);
+    if (!firebaseAuth || !email) return;
+    try {
+      await sendSignInLinkToEmail(firebaseAuth, email, {
+        url: window.location.origin + window.location.pathname,
+        handleCodeInApp: true,
+      });
+      localStorage.setItem(EMAIL_LINK_STORAGE_KEY, email);
+      triggerSubtleSplitNotice("Verification link resent to " + email);
       render();
+    } catch (err) {
+      window.alert("Resend failed: " + (err?.message || "Try again shortly."));
     }
   });
 
@@ -2180,7 +2183,13 @@ function bindMainEvents(activeUser, isAdmin) {
     }
 
     if (target.closest("#exportBackupBtn")) {
-      const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+      const safeExport = isAdmin
+        ? state
+        : {
+            groupCode: state.groupCode,
+            debts: state.debts.filter((d) => d.debtorId === activeUser.id || d.payerId === activeUser.id),
+          };
+      const blob = new Blob([JSON.stringify(safeExport, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
