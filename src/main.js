@@ -1806,3 +1806,217 @@ if (typeof window !== "undefined") {
     initPortionClickAndFastSync();
   }
 }
+
+
+function initBottomNavAndStatement() {
+  if (document.getElementById("udharBottomNavStyle")) return;
+
+  const style = document.createElement("style");
+  style.id = "udharBottomNavStyle";
+  style.textContent = `
+    .udhar-bottom-nav {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 45;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      background: rgba(18, 18, 18, 0.96);
+      backdrop-filter: blur(12px);
+      border-top: 1px solid #283241;
+      padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+    }
+    .udhar-bnav-btn {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: #94a3b8;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      padding: 6px 4px;
+      border-radius: 10px;
+      font-size: 0.72rem;
+      font-weight: 600;
+      cursor: pointer;
+      position: relative;
+    }
+    .udhar-bnav-btn.active {
+      color: #ec4899;
+      background: rgba(236, 72, 153, 0.12);
+    }
+    .udhar-bnav-badge {
+      position: absolute;
+      top: 3px;
+      right: 18%;
+      min-width: 16px;
+      height: 16px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: #ec4899;
+      color: #fff;
+      font-size: 0.65rem;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .udhar-statement-summary {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .udhar-stmt-card {
+      background: #181c24;
+      border: 1px solid #283241;
+      border-radius: 12px;
+      padding: 10px;
+    }
+    .udhar-stmt-label {
+      font-size: 0.72rem;
+      color: #94a3b8;
+      margin-bottom: 4px;
+    }
+    .udhar-stmt-val {
+      font-size: 1rem;
+      font-weight: 700;
+    }
+  `;
+  document.head.appendChild(style);
+
+  function renderStatementView() {
+    const uid = state?.session?.userId;
+    const debts = Array.isArray(state?.debts) ? state.debts : [];
+    const insights = typeof computeUserInsights === "function"
+      ? computeUserInsights(uid)
+      : { paidWholeTotal: 0, receivedFromOthers: 0, awaitingFromOthers: 0, currentDebt: 0 };
+
+    const fmt = (n) => (typeof formatRupees === "function" ? formatRupees(n) : String(Math.round((Number(n) || 0) * 100) / 100));
+    const net = fmt((insights.awaitingFromOthers || 0) - (insights.currentDebt || 0));
+
+    return `
+      <div>
+        <div class="section-bar">
+          <h2>Account Statement</h2>
+          <span style="font-size:0.78rem; color:#94a3b8;">${debts.length} entries</span>
+        </div>
+
+        <div class="udhar-statement-summary">
+          <div class="udhar-stmt-card">
+            <div class="udhar-stmt-label">Paid Whole Bill</div>
+            <div class="udhar-stmt-val" style="color:#10b981;">₹${fmt(insights.paidWholeTotal)}</div>
+          </div>
+          <div class="udhar-stmt-card">
+            <div class="udhar-stmt-label">You Owe (Debt)</div>
+            <div class="udhar-stmt-val" style="color:#ec4899;">₹${fmt(insights.currentDebt)}</div>
+          </div>
+          <div class="udhar-stmt-card">
+            <div class="udhar-stmt-label">Net Position</div>
+            <div class="udhar-stmt-val" style="color:#f8fafc;">₹${net}</div>
+          </div>
+        </div>
+
+        ${debts.length
+          ? debts.map((d) => {
+              const payerName = typeof getMemberName === "function" ? getMemberName(d.payerId) : d.payerId;
+              const debtorName = typeof getMemberName === "function" ? getMemberName(d.debtorId) : d.debtorId;
+              const isSettled = d.status === "settled";
+              const tagColor = isSettled ? "#10b981" : d.debtorId === uid ? "#ec4899" : "#38bdf8";
+              return `
+                <div class="line-block" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+                  <div>
+                    <div style="font-weight:600; font-size:0.9rem;">${escapeHtml(d.title || "Shared Bill")}</div>
+                    <div style="font-size:0.78rem; color:#94a3b8;">${escapeHtml(debtorName)} → ${escapeHtml(payerName)} · ${escapeHtml(d.createdAt || "")}</div>
+                  </div>
+                  <div style="text-align:right;">
+                    <div style="font-weight:700; color:${tagColor};">₹${fmt(d.amount)}</div>
+                    <div style="font-size:0.72rem; color:#94a3b8;">${isSettled ? "Settled" : "Pending"}</div>
+                  </div>
+                </div>
+              `;
+            }).join("")
+          : `<div class="line-block" style="color:#94a3b8; font-size:0.86rem;">No bills or debts recorded yet.</div>`
+        }
+      </div>
+    `;
+  }
+
+  function syncBottomNav() {
+    if (typeof state === "undefined" || !state || !state.session || !state.session.loggedIn) {
+      document.getElementById("udharBottomNav")?.remove();
+      return;
+    }
+
+    const activeTab = state.activeTab || "split";
+    const appEl = document.getElementById("app");
+    if (appEl && activeTab === "statement") {
+      const mainContainer = appEl.querySelector("main") || appEl.querySelector(".tab-panel") || appEl;
+      if (mainContainer && !mainContainer.querySelector("[data-udhar-statement]")) {
+        mainContainer.innerHTML = `<div data-udhar-statement="1" style="padding-bottom:76px;">${renderStatementView()}</div>`;
+      }
+    }
+
+    const pendingCount = Array.isArray(state.debts) && state.session.userId
+      ? state.debts.filter((d) => d && d.status !== "settled" && d.debtorId === state.session.userId).length
+      : 0;
+
+    let nav = document.getElementById("udharBottomNav");
+    if (!nav) {
+      nav = document.createElement("nav");
+      nav.id = "udharBottomNav";
+      nav.className = "udhar-bottom-nav";
+      nav.setAttribute("aria-label", "Bottom Navigation");
+      document.body.appendChild(nav);
+
+      nav.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-bnav]");
+        if (!btn) return;
+        const nextTab = btn.getAttribute("data-bnav");
+        if (!nextTab) return;
+        if (typeof menuOpen !== "undefined") menuOpen = false;
+        state.activeTab = nextTab;
+        if (typeof saveLocalOnly === "function") saveLocalOnly();
+        if (typeof render === "function") render();
+      });
+    }
+
+    const items = [
+      { id: "split", label: "Split", icon: "✂", badge: 0 },
+      { id: "dues", label: "Dues", icon: "₹", badge: pendingCount },
+      { id: "statement", label: "Statement", icon: "≡", badge: 0 },
+      { id: "profile", label: "Profile", icon: "○", badge: 0 },
+    ];
+
+    nav.innerHTML = items.map((it) => `
+      <button type="button" class="udhar-bnav-btn ${activeTab === it.id ? "active" : ""}" data-bnav="${it.id}">
+        ${it.badge > 0 ? `<span class="udhar-bnav-badge">${it.badge}</span>` : ""}
+        <span style="font-size:1rem; line-height:1;">${it.icon}</span>
+        <span>${it.label}</span>
+      </button>
+    `).join("");
+  }
+
+  if (typeof render === "function" && !window.__udharBottomNavWrapped) {
+    window.__udharBottomNavWrapped = true;
+    const origRender = render;
+    render = function wrappedRender(...args) {
+      const res = origRender.apply(this, args);
+      syncBottomNav();
+      return res;
+    };
+  }
+
+  syncBottomNav();
+}
+
+if (typeof window !== "undefined") {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initBottomNavAndStatement, { once: true });
+  } else {
+    initBottomNavAndStatement();
+  }
+}
