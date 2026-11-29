@@ -2274,3 +2274,327 @@ if (typeof window !== "undefined") {
     initThemeDemoAndUpiExample();
   }
 }
+
+
+function initCleanUdharChrome() {
+  const THEME_KEY = "udhar_theme_mode_v1";
+  const DEMO_UPI_ID = "9408719207@ybl";
+
+  function applyTheme(mode) {
+    const clean = mode === "light" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", clean);
+    document.body.setAttribute("data-theme", clean);
+    try { localStorage.setItem(THEME_KEY, clean); } catch {}
+
+    let style = document.getElementById("udharCleanChromeStyle");
+    if (!style) {
+      style = document.createElement("style");
+      style.id = "udharCleanChromeStyle";
+      style.textContent = `
+        .udhar-hdr-toggle {
+          appearance: none;
+          border: 1px solid rgba(148, 163, 184, 0.35);
+          background: rgba(255, 255, 255, 0.06);
+          color: #e2e8f0;
+          border-radius: 8px;
+          padding: 5px 10px;
+          font-size: 0.75rem;
+          font-weight: 600;
+          cursor: pointer;
+          white-space: nowrap;
+        }
+        html[data-theme="light"], body[data-theme="light"] {
+          background-color: #f8fafc !important;
+          color: #0f172a !important;
+        }
+        body[data-theme="light"] .udhar-hdr-toggle {
+          background: #e2e8f0 !important;
+          color: #0f172a !important;
+          border-color: #cbd5e1 !important;
+        }
+        body[data-theme="light"] .line-block,
+        body[data-theme="light"] .card,
+        body[data-theme="light"] .panel {
+          background: #ffffff !important;
+          color: #0f172a !important;
+          border-color: #e2e8f0 !important;
+        }
+        body[data-theme="light"] input,
+        body[data-theme="light"] select,
+        body[data-theme="light"] textarea {
+          background: #ffffff !important;
+          color: #0f172a !important;
+          border-color: #cbd5e1 !important;
+        }
+        body[data-theme="light"] .udhar-bottom-nav {
+          background: rgba(255, 255, 255, 0.97) !important;
+          border-top-color: #e2e8f0 !important;
+        }
+        body[data-theme="light"] .udhar-bnav-btn {
+          color: #475569 !important;
+        }
+        body[data-theme="light"] .udhar-bnav-btn.active {
+          color: #db2777 !important;
+          background: rgba(219, 39, 119, 0.1) !important;
+        }
+        .udhar-bottom-nav {
+          position: fixed;
+          left: 0;
+          right: 0;
+          bottom: 0;
+          z-index: 45;
+          display: grid;
+          grid-template-columns: repeat(4, 1fr);
+          background: rgba(18, 18, 18, 0.96);
+          backdrop-filter: blur(12px);
+          border-top: 1px solid #283241;
+          padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+        }
+        .udhar-bnav-btn {
+          appearance: none;
+          border: 0;
+          background: transparent;
+          color: #94a3b8;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          gap: 3px;
+          padding: 6px 4px;
+          border-radius: 10px;
+          font-size: 0.72rem;
+          font-weight: 600;
+          cursor: pointer;
+          position: relative;
+        }
+        .udhar-bnav-btn.active {
+          color: #ec4899;
+          background: rgba(236, 72, 153, 0.12);
+        }
+        .udhar-bnav-badge {
+          position: absolute;
+          top: 3px;
+          right: 18%;
+          min-width: 16px;
+          height: 16px;
+          padding: 0 4px;
+          border-radius: 999px;
+          background: #ec4899;
+          color: #fff;
+          font-size: 0.65rem;
+          font-weight: 700;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+        }
+        .udhar-demo-btn {
+          appearance: none;
+          width: 100%;
+          margin-top: 8px;
+          padding: 10px 12px;
+          border-radius: 10px;
+          border: 1px dashed #ec4899;
+          background: rgba(236, 72, 153, 0.08);
+          color: #ec4899;
+          font-size: 0.85rem;
+          font-weight: 700;
+          cursor: pointer;
+        }
+      `;
+      document.head.appendChild(style);
+    }
+
+    const btn = document.getElementById("udharHdrThemeBtn");
+    if (btn) btn.textContent = clean === "light" ? "Dark" : "Light";
+  }
+
+  function placeThemeToggleInHeader() {
+    document.querySelectorAll("#udharThemeToggleBtn").forEach((el) => el.remove());
+    document.getElementById("udharGstControlRow")?.remove();
+
+    const appEl = document.getElementById("app");
+    if (!appEl) return;
+
+    const logoutBtn = document.getElementById("signOutBtn");
+    const header = logoutBtn ? logoutBtn.closest("header, .topbar, .app-header, div") : appEl.querySelector("header");
+    if (!header || header.querySelector("#udharHdrThemeBtn")) return;
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.id = "udharHdrThemeBtn";
+    btn.className = "udhar-hdr-toggle";
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const cur = document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+      applyTheme(cur === "light" ? "dark" : "light");
+    });
+
+    if (logoutBtn && logoutBtn.parentElement) {
+      logoutBtn.parentElement.insertBefore(btn, logoutBtn);
+    } else {
+      header.appendChild(btn);
+    }
+
+    const saved = (() => {
+      try { return localStorage.getItem(THEME_KEY) || "dark"; } catch { return "dark"; }
+    })();
+    applyTheme(saved);
+  }
+
+  function renderEntriesStatement() {
+    const uid = state?.session?.userId;
+    const debts = Array.isArray(state?.debts) ? state.debts : [];
+    const fmt = (n) => (typeof formatRupees === "function" ? formatRupees(n) : String(Math.round((Number(n) || 0) * 100) / 100));
+
+    return `
+      <div style="padding-bottom:78px;">
+        <div class="section-bar">
+          <h2>Statement</h2>
+          <span style="font-size:0.78rem; color:#94a3b8;">${debts.length} entries</span>
+        </div>
+        ${debts.length
+          ? debts.map((d) => {
+              const payerName = typeof getMemberName === "function" ? getMemberName(d.payerId) : d.payerId;
+              const debtorName = typeof getMemberName === "function" ? getMemberName(d.debtorId) : d.debtorId;
+              const isSettled = d.status === "settled";
+              const color = isSettled ? "#10b981" : d.debtorId === uid ? "#ec4899" : "#38bdf8";
+              return `
+                <div class="line-block" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+                  <div>
+                    <div style="font-weight:600; font-size:0.9rem;">${escapeHtml(d.title || "Shared Bill")}</div>
+                    <div style="font-size:0.78rem; color:#94a3b8;">${escapeHtml(debtorName)} → ${escapeHtml(payerName)} · ${escapeHtml(d.createdAt || "")}</div>
+                  </div>
+                  <div style="text-align:right;">
+                    <div style="font-weight:700; color:${color};">₹${fmt(d.amount)}</div>
+                    <div style="font-size:0.72rem; color:#94a3b8;">${isSettled ? "Settled" : "Pending"}</div>
+                  </div>
+                </div>
+              `;
+            }).join("")
+          : `<div class="line-block" style="color:#94a3b8; font-size:0.86rem;">No entries yet.</div>`
+        }
+      </div>
+    `;
+  }
+
+  function syncChrome() {
+    placeThemeToggleInHeader();
+
+    if (typeof state === "undefined" || !state || !state.session || !state.session.loggedIn) {
+      document.getElementById("udharBottomNav")?.remove();
+
+      const appEl = document.getElementById("app");
+      if (appEl && !appEl.querySelector("#udharLoginDemoBtn")) {
+        const anchor = document.getElementById("memberLoginBtn") || appEl.querySelector("button");
+        const demoBtn = document.createElement("button");
+        demoBtn.type = "button";
+        demoBtn.id = "udharLoginDemoBtn";
+        demoBtn.className = "udhar-demo-btn";
+        demoBtn.textContent = "Try Local Demo (No Firebase Save)";
+        demoBtn.addEventListener("click", (e) => {
+          e.preventDefault();
+          window.__udharDemoMode = true;
+          state.members = [
+            { id: "demo_1", userId: "vatsal", name: "Vatsal", email: "demo1@local.test", role: "admin", upiId: DEMO_UPI_ID },
+            { id: "demo_2", userId: "henil", name: "Henil", email: "demo2@local.test", role: "member", upiId: DEMO_UPI_ID },
+            { id: "demo_3", userId: "darshan", name: "Darshan", email: "demo3@local.test", role: "member", upiId: DEMO_UPI_ID },
+          ];
+          state.debts = [
+            { id: "demo_d1", title: "Snacks", payerId: "demo_1", debtorId: "demo_2", amount: 45, dueDate: "2026-12-02", createdAt: "2026-11-30", status: "pending", updatedAt: Date.now() },
+            { id: "demo_d2", title: "Snacks", payerId: "demo_1", debtorId: "demo_3", amount: 30, dueDate: "2026-12-02", createdAt: "2026-11-30", status: "pending", updatedAt: Date.now() },
+          ];
+          state.session = { loggedIn: true, userId: "demo_1", role: "admin", isDemo: true, pendingEmail: "", pendingName: "Vatsal", pendingRole: "admin" };
+          if (typeof makeEmptyDraft === "function") localDraft = makeEmptyDraft(state.members);
+          if (typeof render === "function") render();
+        });
+        if (anchor && anchor.parentElement) anchor.parentElement.insertBefore(demoBtn, anchor.nextSibling);
+        else appEl.appendChild(demoBtn);
+      }
+      return;
+    }
+
+    document.getElementById("udharLoginDemoBtn")?.remove();
+
+    const activeTab = state.activeTab || "split";
+    const appEl = document.getElementById("app");
+    if (appEl && activeTab === "statement") {
+      const target = appEl.querySelector("main") || appEl.querySelector(".tab-panel") || appEl;
+      if (target && !target.querySelector("[data-udhar-entries-stmt]")) {
+        target.innerHTML = `<div data-udhar-entries-stmt="1">${renderEntriesStatement()}</div>`;
+      }
+    }
+
+    const pendingCount = Array.isArray(state.debts) && state.session.userId
+      ? state.debts.filter((d) => d && d.status !== "settled" && d.debtorId === state.session.userId).length
+      : 0;
+
+    let nav = document.getElementById("udharBottomNav");
+    if (!nav) {
+      nav = document.createElement("nav");
+      nav.id = "udharBottomNav";
+      nav.className = "udhar-bottom-nav";
+      nav.setAttribute("aria-label", "Bottom Navigation");
+      document.body.appendChild(nav);
+
+      nav.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-bnav]");
+        if (!btn) return;
+        const nextTab = btn.getAttribute("data-bnav");
+        if (!nextTab) return;
+        if (typeof menuOpen !== "undefined") menuOpen = false;
+        state.activeTab = nextTab;
+        if (typeof saveLocalOnly === "function") saveLocalOnly();
+        if (typeof render === "function") render();
+      });
+    }
+
+    const tabs = [
+      { id: "split", label: "Split", icon: "✂", badge: 0 },
+      { id: "dues", label: "Dues", icon: "₹", badge: pendingCount },
+      { id: "statement", label: "Statement", icon: "≡", badge: 0 },
+      { id: "profile", label: "Profile", icon: "○", badge: 0 },
+    ];
+
+    nav.innerHTML = tabs.map((t) => `
+      <button type="button" class="udhar-bnav-btn ${activeTab === t.id ? "active" : ""}" data-bnav="${t.id}">
+        ${t.badge > 0 ? `<span class="udhar-bnav-badge">${t.badge}</span>` : ""}
+        <span style="font-size:1rem; line-height:1;">${t.icon}</span>
+        <span>${t.label}</span>
+      </button>
+    `).join("");
+  }
+
+  if (typeof persistAndSync === "function" && !window.__udharDemoPersistGuard) {
+    window.__udharDemoPersistGuard = true;
+    const origPersist = persistAndSync;
+    persistAndSync = function guardedPersist(msg = "") {
+      if (window.__udharDemoMode || state?.session?.isDemo) {
+        if (typeof notify === "function") notify(msg ? `${msg} (Local Demo)` : "Local Demo updated");
+        if (typeof render === "function") render();
+        return;
+      }
+      return origPersist.apply(this, arguments);
+    };
+  }
+
+  if (typeof render === "function" && !window.__udharCleanChromeWrapped) {
+    window.__udharCleanChromeWrapped = true;
+    const origRender = render;
+    render = function wrappedRender(...args) {
+      const out = origRender.apply(this, args);
+      syncChrome();
+      return out;
+    };
+  }
+
+  syncChrome();
+}
+
+if (typeof window !== "undefined") {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initCleanUdharChrome, { once: true });
+  } else {
+    initCleanUdharChrome();
+  }
+}
