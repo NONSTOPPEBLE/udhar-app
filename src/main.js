@@ -16,6 +16,45 @@ import "./style.css";
 import { initializeApp } from "firebase/app";
 import { getFirestore, doc, getDoc, onSnapshot, setDoc } from "firebase/firestore";
 
+
+function syncActiveSessionWithMembers() {
+  try {
+    if (typeof state === "undefined" || !state || !state.session || !state.session.loggedIn) return;
+    const members = Array.isArray(state.members) ? state.members : [];
+    const stillExists = members.some((m) => m && m.id === state.session.userId);
+    if (!stillExists) {
+      state.session = { loggedIn: false, userId: null, isAdmin: false };
+      if (typeof saveLocalOnly === "function") saveLocalOnly();
+      if (typeof subtleAlertText !== "undefined") {
+        subtleAlertText = "Your account was removed by an admin.";
+      }
+    }
+  } catch {}
+}
+
+function purgeOrphanedDebtsForRemovedMembers() {
+  try {
+    if (typeof state === "undefined" || !state) return;
+    const validIds = new Set((Array.isArray(state.members) ? state.members : []).map((m) => m && m.id).filter(Boolean));
+    state.debts = (Array.isArray(state.debts) ? state.debts : []).filter(
+      (d) => d && validIds.has(d.payerId) && validIds.has(d.debtorId)
+    );
+  } catch {}
+}
+
+function broadcastStateChange(statusMessage) {
+  try {
+    if (typeof state !== "undefined" && state) {
+      state.updatedAt = Date.now();
+    }
+    if (typeof persistAndSync === "function") {
+      persistAndSync(statusMessage || "Synced across devices");
+    } else if (typeof saveLocalOnly === "function") {
+      saveLocalOnly();
+    }
+  } catch {}
+}
+
 const STORAGE_KEY = "udhar_ledger_v8";
 const ADMIN_EMAIL = "vatsalgame28@gmail.com";
 const DRAFT_PREFIX = "udhar_draft_v8_";
@@ -997,35 +1036,6 @@ function renderSettingsTab(activeUser, isAdmin) {
     </div>
   `;
 }
-
-function syncActiveSessionWithMembers() {
-  if (!state?.session?.loggedIn) return;
-  const exists = Array.isArray(state.members) && state.members.some((m) => m && m.id === state.session.userId);
-  if (!exists) {
-    state.session = { loggedIn: false, userId: null, isAdmin: false };
-    if (typeof saveLocalOnly === "function") saveLocalOnly();
-    if (typeof subtleAlertText !== "undefined") {
-      subtleAlertText = "Your account was removed by an admin.";
-    }
-  }
-}
-
-function purgeOrphanedDebtsForRemovedMembers() {
-  const validIds = new Set((state.members || []).map((m) => m?.id).filter(Boolean));
-  state.debts = (state.debts || []).filter(
-    (d) => d && validIds.has(d.payerId) && validIds.has(d.debtorId)
-  );
-}
-
-function broadcastStateChange(statusMessage) {
-  state.updatedAt = Date.now();
-  if (typeof persistAndSync === "function") {
-    persistAndSync(statusMessage || "Synced across devices");
-  } else if (typeof saveLocalOnly === "function") {
-    saveLocalOnly();
-  }
-}
-
 function render() {
   syncActiveSessionWithMembers();
   const root = document.getElementById("app");
