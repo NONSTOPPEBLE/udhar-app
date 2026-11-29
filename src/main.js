@@ -913,6 +913,21 @@ function renderAuthScreen() {
   if (s.stage === "otp") {
     return `
       <div class="auth-flow">
+
+        <div class="auth-brand-hero">
+          <div class="udhar-logo-badge" aria-hidden="true">
+            <svg width="34" height="34" viewBox="0 0 36 36" fill="none">
+              <rect x="4" y="4" width="28" height="28" rx="8" stroke="#FFFFFF" stroke-width="2.4"/>
+              <path d="M12 12H24M12 16.5H24M14 12C17.5 12 19.5 14 19.5 16.5C19.5 19 17.5 20.8 14 20.8H13L21.5 26" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+              <circle cx="26.5" cy="25.5" r="3" fill="#A7F3D0"/>
+            </svg>
+          </div>
+          <h1 class="udhar-app-title">
+            Udhar Ledger <span class="udhar-official-pill">Official</span>
+          </h1>
+          <p class="udhar-tagline">Smart Group Split &amp; Real-Time Dues Tracker</p>
+        </div>
+
         <div class="auth-panel">
           <div class="auth-title">Check Your Inbox</div>
           <div class="auth-subtitle">We sent a cryptographic sign-in link to <b>${escapeHtml(s.pendingEmail)}</b>. Open the link in your email on this device to verify your account.</div>
@@ -928,7 +943,32 @@ function renderAuthScreen() {
 
           ${renderAuthContactBlock()}
         </div>
-      </div>
+      
+
+        <div class="creator-spotlight">
+          <div class="creator-label">Engineered &amp; Maintained By</div>
+          <div class="creator-name-highlight">Vatsal Gavit</div>
+          <p class="creator-bio">
+            Computer Engineering • <strong>BVM Engineering College</strong><br/>
+            Full-Stack Web, 3D Experiences &amp; Real-Time Apps
+          </p>
+          <div class="creator-socials">
+            <a class="creator-chip" href="https://github.com/NONSTOPPEBLE" target="_blank" rel="noopener noreferrer">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56v-2.02c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.59.23 2.76.11 3.05.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+              <span class="handle-hl">@NONSTOPPEBLE</span>
+            </a>
+            <a class="creator-chip" href="https://instagram.com/vatsal.gavitt" target="_blank" rel="noopener noreferrer">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="20" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1" fill="currentColor"/></svg>
+              <span class="handle-hl">@vatsal.gavitt</span>
+            </a>
+            <a class="creator-chip" href="https://instagram.com/nonstoppeble09" target="_blank" rel="noopener noreferrer">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="20" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1" fill="currentColor"/></svg>
+              <span class="handle-hl">@nonstoppeble09</span>
+            </a>
+          </div>
+        </div>
+
+</div>
     `;
   }
 
