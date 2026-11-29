@@ -1222,10 +1222,10 @@ function render() {
       : "";
     return alertBanner + toastBanner;
   })()}
-      <div class="summary-strip">
+      ${state.activeTab === "dues" ? `<div class="summary-strip">
         <div class="stat-item"><div class="stat-label">You Owe</div><div class="stat-value owe">\u20B9${round2(myOwe)}</div></div>
         <div class="stat-item" style="text-align:right;"><div class="stat-label">Owed to You</div><div class="stat-value get">\u20B9${round2(owedToMe)}</div></div>
-      </div>
+      </div>` : ""}
       ${tabContent}
     </main>
   `;
@@ -2989,5 +2989,39 @@ if (typeof window !== "undefined") {
     document.addEventListener("DOMContentLoaded", initMagpiePolishAndPfpFix, { once: true });
   } else {
     initMagpiePolishAndPfpFix();
+  }
+}
+
+
+function initDirectRenderPolish() {
+  if (document.getElementById("udharDirectRenderStyle")) return;
+  const st = document.createElement("style");
+  st.id = "udharDirectRenderStyle";
+  st.textContent = `
+    .line-block, .card, .panel, .history-item {
+      border-radius: 18px !important;
+    }
+    input, select, textarea, button, .btn, .chip, .preset-pill {
+      border-radius: 12px !important;
+    }
+    .udhar-bottom-nav {
+      left: 14px !important;
+      right: 14px !important;
+      bottom: 12px !important;
+      border-radius: 22px !important;
+      padding: 6px !important;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22) !important;
+    }
+    .udhar-bnav-btn {
+      border-radius: 16px !important;
+    }
+  `;
+  document.head.appendChild(st);
+}
+if (typeof window !== "undefined") {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initDirectRenderPolish, { once: true });
+  } else {
+    initDirectRenderPolish();
   }
 }
