@@ -785,23 +785,34 @@ function renderSplitTab() {
 }
 
 function renderDuesTab(currentUserId, isAdmin) {
-  if (!state.debts.length) {
-    return '<div class="line-block" style="color:var(--text-muted);">No recorded dues yet.</div>';
+  const debtsToShow = isAdmin
+    ? state.debts
+    : state.debts.filter((d) => d.debtorId === currentUserId || d.payerId === currentUserId);
+
+  if (!debtsToShow.length) {
+    return '<div class="line-block" style="color:var(--text-muted);">No dues involving you right now.</div>';
   }
+
+  const totalVisible = round2(debtsToShow.reduce((s, d) => s + (Number(d.amount) || 0), 0));
+  const settledVisible = round2(debtsToShow.filter((d) => d.status === "settled").reduce((s, d) => s + (Number(d.amount) || 0), 0));
+  const clearedPct = totalVisible > 0 ? Math.round((settledVisible / totalVisible) * 100) : 0;
 
   return `
     <div>
       <div class="section-bar">
-        <h2>Balances & Settlements</h2>
-        <span>${state.debts.length} entries</span>
+        <h2>${isAdmin ? "All Group Balances" : "Your Balances & Settlements"}</h2>
+        <span>${clearedPct}% cleared (\u20B9${settledVisible} / \u20B9${totalVisible})</span>
       </div>
-      ${state.debts
+      <div class="split-bar-track" style="margin-bottom:16px;">
+        <div class="split-bar-seg" style="width:${clearedPct}%; background:var(--ok);"></div>
+      </div>
+      ${debtsToShow
         .map((d) => {
           const isPayer = d.payerId === currentUserId;
-          const isDebtor = d.debtorId === currentUserId;
+          const isDebtor = d.debtorId === currentUserId && d.payerId !== currentUserId;
           const canSettle = isPayer || isAdmin;
-          const upiUri = buildUpiLink(d);
-          const upiId = getMemberUpi(d.payerId);
+          const upiUri = isDebtor ? buildUpiLink(d) : "";
+          const upiId = isDebtor ? getMemberUpi(d.payerId) : "";
           const statusText =
             d.status === "settled"
               ? "Settled"
@@ -827,7 +838,7 @@ function renderDuesTab(currentUserId, isAdmin) {
               </div>
 
               ${
-                d.status !== "settled" && (upiUri || d.fixedQrDataUrl)
+                isDebtor && d.status !== "settled" && (upiUri || d.fixedQrDataUrl)
                   ? `
                     <div class="action-row">
                       ${upiUri ? '<a href="' + upiUri + '" class="btn btn-primary btn-sm">Pay \u20B9' + d.amount + ' using QR / UPI</a>' : ""}
@@ -843,10 +854,20 @@ function renderDuesTab(currentUserId, isAdmin) {
                   : ""
               }
 
+              ${
+                isPayer && d.status !== "settled"
+                  ? `
+                    <div style="font-size:0.8rem; color:var(--text-secondary); margin-top:8px;">
+                      <b>${getMemberName(d.debtorId)}</b> owes you <b>\u20B9${d.amount}</b>.
+                    </div>
+                  `
+                  : ""
+              }
+
               <div class="action-row">
                 ${isDebtor && d.status === "pending" ? '<button type="button" class="btn btn-sm" data-req-cash="' + d.id + '">Pay in Cash</button>' : ""}
                 ${canSettle && d.status !== "settled" ? '<button type="button" class="btn btn-ok btn-sm" data-settle-debt="' + d.id + '">Mark Settled</button>' : ""}
-                ${canSettle && d.status !== "settled" ? '<label class="btn btn-ghost btn-sm" style="cursor:pointer;">Upload QR<input type="file" accept="image/*" data-upload-qr="' + d.id + '" hidden /></label>' : ""}
+                ${isPayer && d.status !== "settled" ? '<label class="btn btn-ghost btn-sm" style="cursor:pointer;">Upload QR<input type="file" accept="image/*" data-upload-qr="' + d.id + '" hidden /></label>' : ""}
                 ${isAdmin ? '<button type="button" class="btn btn-ghost btn-sm" data-del-debt="' + d.id + '">Delete</button>' : ""}
               </div>
             </div>
@@ -855,31 +876,6 @@ function renderDuesTab(currentUserId, isAdmin) {
         .join("")}
     </div>
   `;
-}
-
-function computeUserInsights(userId) {
-  const paidWholeTotal = state.debts
-    .filter((d) => d.payerId === userId)
-    .reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
-
-  const receivedFromOthers = state.debts
-    .filter((d) => d.payerId === userId && d.status === "settled")
-    .reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
-
-  const awaitingFromOthers = state.debts
-    .filter((d) => d.payerId === userId && d.status !== "settled")
-    .reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
-
-  const currentDebt = state.debts
-    .filter((d) => d.debtorId === userId && d.status !== "settled")
-    .reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
-
-  return {
-    paidWholeTotal: round2(paidWholeTotal),
-    receivedFromOthers: round2(receivedFromOthers),
-    awaitingFromOthers: round2(awaitingFromOthers),
-    currentDebt: round2(currentDebt),
-  };
 }
 
 function renderProfileGraphs(userId) {
