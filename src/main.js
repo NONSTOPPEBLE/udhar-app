@@ -612,7 +612,7 @@ function render() {
     </header>
 
     <div class="drawer-backdrop ${menuOpen ? "open" : ""}" id="drawerBackdrop"></div>
-    <aside class="nav-drawer ${menuOpen ? "open" : ""}" aria-label="Menu">
+    <aside class="nav-drawer ${menuOpen ? "open" : ""}" id="navDrawer" aria-label="Menu">
       <div class="drawer-head">
         <div>
           <div style="font-weight:700;">${activeUser.name}</div>
@@ -1239,315 +1239,379 @@ function bindAuthEvents() {
 }
 
 function bindMainEvents(activeUser, isAdmin) {
-  document.getElementById("hamburgerBtn")?.addEventListener("click", () => {
-    menuOpen = !menuOpen;
-    render();
-  });
+  const appRoot = document.getElementById("app");
+  if (!appRoot) return;
 
-  document.getElementById("closeDrawerBtn")?.addEventListener("click", () => {
+  if (appRoot._udharClickHandler) {
+    appRoot.removeEventListener("click", appRoot._udharClickHandler);
+  }
+  if (appRoot._udharChangeHandler) {
+    appRoot.removeEventListener("change", appRoot._udharChangeHandler);
+  }
+  if (appRoot._udharInputHandler) {
+    appRoot.removeEventListener("input", appRoot._udharInputHandler);
+  }
+
+  const closeMenu = () => {
+    if (!menuOpen) return;
     menuOpen = false;
-    render();
-  });
+    document.getElementById("navDrawer")?.classList.remove("open");
+    document.getElementById("drawerBackdrop")?.classList.remove("open");
+    const hb = document.getElementById("hamburgerBtn");
+    if (hb) {
+      hb.setAttribute("aria-expanded", "false");
+      hb.textContent = "\u2630";
+    }
+  };
 
-  document.getElementById("drawerBackdrop")?.addEventListener("click", () => {
-    menuOpen = false;
-    render();
-  });
+  appRoot._udharClickHandler = (e) => {
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target) return;
 
-  document.getElementById("homeBrandBtn")?.addEventListener("click", () => {
-    state.activeTab = "split";
-    saveLocalOnly();
-    menuOpen = false;
-    render();
-  });
-
-  document.querySelectorAll("[data-nav]").forEach((btn) => {
-    btn.addEventListener("click", (e) => {
+    if (target.closest("#hamburgerBtn")) {
       e.preventDefault();
-      e.stopPropagation();
-      const targetTab = btn.getAttribute("data-nav");
-      if (!targetTab) return;
-      state.activeTab = targetTab;
+      menuOpen = !menuOpen;
+      render();
+      return;
+    }
+
+    if (target.closest("#closeDrawerBtn") || target.closest("#drawerBackdrop")) {
+      e.preventDefault();
+      closeMenu();
+      render();
+      return;
+    }
+
+    if (target.closest("#homeBrandBtn")) {
+      e.preventDefault();
       menuOpen = false;
+      state.activeTab = "split";
       saveLocalOnly();
       window.scrollTo({ top: 0, behavior: "instant" });
       render();
-    });
-  });
-
-  const doLogout = () => {
-    if (activeUser.role === "admin") {
-      sessionStorage.removeItem(ADMIN_UNLOCK_KEY);
+      return;
     }
-    menuOpen = false;
-    state.session = { ...defaultState.session, stage: "auth" };
-    saveLocalOnly();
-    render();
-  };
 
-  document.getElementById("headerLogoutBtn")?.addEventListener("click", doLogout);
-
-  document.getElementById("signOutBtn")?.addEventListener("click", () => {
-    if (activeUser.role === "admin") {
-      sessionStorage.removeItem(ADMIN_UNLOCK_KEY);
+    const navEl = target.closest("[data-nav]");
+    if (navEl) {
+      e.preventDefault();
+      const nextTab = navEl.getAttribute("data-nav");
+      if (nextTab) {
+        menuOpen = false;
+        state.activeTab = nextTab;
+        saveLocalOnly();
+        window.scrollTo({ top: 0, behavior: "instant" });
+        render();
+      }
+      return;
     }
-    state.session = { ...defaultState.session, stage: "auth" }; menuOpen = false;
-    saveLocalOnly();
-    render();
-  });
 
-  document.querySelectorAll("[data-preset-title]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      localDraft.title = btn.dataset.presetTitle;
-      saveUserDraft();
+    if (target.closest("#headerLogoutBtn") || target.closest("#signOutBtn")) {
+      e.preventDefault();
+      if (activeUser.role === "admin") {
+        sessionStorage.removeItem(ADMIN_UNLOCK_KEY);
+      }
+      menuOpen = false;
+      state.session = { ...defaultState.session, stage: "auth" };
+      saveLocalOnly();
       render();
-    });
-  });
+      return;
+    }
 
-  document.querySelectorAll("[data-enable-qty]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const idx = Number(btn.dataset.enableQty);
-      localDraft.items[idx].showQty = true;
-      saveUserDraft();
+    if (target.closest("#dismissNoticeBtn")) {
+      subtleAlertText = "";
       render();
-    });
-  });
+      return;
+    }
 
-  document.getElementById("billTitle")?.addEventListener("input", (e) => {
-    localDraft.title = e.target.value;
-    saveUserDraft();
-  });
-  document.getElementById("billPayer")?.addEventListener("change", (e) => {
-    localDraft.payerId = e.target.value;
-    saveUserDraft();
-    render();
-  });
-  document.getElementById("billDue")?.addEventListener("change", (e) => {
-    localDraft.dueDate = e.target.value;
-    saveUserDraft();
-  });
-  document.querySelectorAll("[data-item-name]").forEach((el) => {
-    el.addEventListener("input", (e) => {
-      localDraft.items[Number(e.target.dataset.itemName)].name = e.target.value;
-      saveUserDraft();
-    });
-  });
-  document.querySelectorAll("[data-item-qty]").forEach((el) => {
-    el.addEventListener("change", (e) => {
-      localDraft.items[Number(e.target.dataset.itemQty)].qty = Math.max(1, Number(e.target.value) || 1);
+    const presetBtn = target.closest("[data-preset-title]");
+    if (presetBtn) {
+      localDraft.title = presetBtn.getAttribute("data-preset-title") || "";
       saveUserDraft();
       render();
-    });
-  });
-  document.querySelectorAll("[data-item-price]").forEach((el) => {
-    el.addEventListener("change", (e) => {
-      localDraft.items[Number(e.target.dataset.itemPrice)].price = Math.max(0, Number(e.target.value) || 0);
-      saveUserDraft();
-      render();
-    });
-  });
-  document.querySelectorAll("[data-toggle-p]").forEach((chip) => {
-    chip.addEventListener("click", () => {
-      const [idxStr, uid] = chip.dataset.toggleP.split(":");
+      return;
+    }
+
+    const qtyBtn = target.closest("[data-enable-qty]");
+    if (qtyBtn) {
+      const idx = Number(qtyBtn.getAttribute("data-enable-qty"));
+      if (localDraft.items[idx]) {
+        localDraft.items[idx].showQty = true;
+        saveUserDraft();
+        render();
+      }
+      return;
+    }
+
+    const allBtn = target.closest("[data-toggle-all]");
+    if (allBtn) {
+      const idx = Number(allBtn.getAttribute("data-toggle-all"));
+      const item = localDraft.items[idx];
+      if (item) {
+        item.participants =
+          item.participants.length === state.members.length
+            ? []
+            : state.members.map((m) => m.id);
+        saveUserDraft();
+        render();
+      }
+      return;
+    }
+
+    const pChip = target.closest("[data-toggle-p]");
+    if (pChip) {
+      const raw = pChip.getAttribute("data-toggle-p") || "";
+      const [idxStr, mid] = raw.split(":");
       const idx = Number(idxStr);
-      const list = localDraft.items[idx].participants;
-      localDraft.items[idx].participants = list.includes(uid) ? list.filter((id) => id !== uid) : [...list, uid];
-      saveUserDraft();
-      render();
-    });
-  });
-  document.querySelectorAll("[data-toggle-all]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const idx = Number(btn.dataset.toggleAll);
-      const all = state.members.map((m) => m.id);
-      const cur = localDraft.items[idx].participants;
-      localDraft.items[idx].participants = cur.length === all.length ? [] : all;
-      saveUserDraft();
-      render();
-    });
-  });
-  document.querySelectorAll("[data-rm-item]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      localDraft.items.splice(Number(btn.dataset.rmItem), 1);
-      saveUserDraft();
-      render();
-    });
-  });
-  document.getElementById("addItemBtn")?.addEventListener("click", () => {
-    localDraft.items.push({
-      id: "i_" + Date.now(),
-      name: "",
-      qty: 1,
-      price: 0,
-      participants: state.members.map((m) => m.id),
-    });
-    saveUserDraft();
-    render();
-  });
-  document.getElementById("saveSplitBtn")?.addEventListener("click", createDebts);
+      const item = localDraft.items[idx];
+      if (item && mid) {
+        item.participants = item.participants.includes(mid)
+          ? item.participants.filter((id) => id !== mid)
+          : [...item.participants, mid];
+        saveUserDraft();
+        render();
+      }
+      return;
+    }
 
-  document.querySelectorAll("[data-copy-upi]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      navigator.clipboard?.writeText(btn.dataset.copyUpi);
-      window.alert("Copied UPI ID: " + btn.dataset.copyUpi);
-    });
-  });
-  document.querySelectorAll("[data-req-cash]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const d = state.debts.find((x) => x.id === btn.dataset.reqCash);
-      if (!d) return;
-      d.status = "cash_requested";
-      saveState();
+    const rmItemBtn = target.closest("[data-rm-item]");
+    if (rmItemBtn) {
+      const idx = Number(rmItemBtn.getAttribute("data-rm-item"));
+      if (localDraft.items.length > 1) {
+        localDraft.items.splice(idx, 1);
+        saveUserDraft();
+        render();
+      }
+      return;
+    }
+
+    if (target.closest("#addItemBtn")) {
+      localDraft.items.push({
+        name: "",
+        qty: 1,
+        price: 0,
+        showQty: false,
+        participants: state.members.map((m) => m.id),
+      });
+      saveUserDraft();
       render();
-    });
-  });
-  document.querySelectorAll("[data-settle-debt]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const d = state.debts.find((x) => x.id === btn.dataset.settleDebt);
-      if (!d) return;
-      if (d.payerId !== activeUser.id && !isAdmin) {
-        window.alert("Only the person who paid the bill can mark it settled.");
+      return;
+    }
+
+    if (target.closest("#saveSplitBtn")) {
+      createDebts();
+      return;
+    }
+
+    const cashBtn = target.closest("[data-req-cash]");
+    if (cashBtn) {
+      requestCashPayment(cashBtn.getAttribute("data-req-cash"));
+      return;
+    }
+
+    const settleBtn = target.closest("[data-settle-debt]");
+    if (settleBtn) {
+      settleDebt(settleBtn.getAttribute("data-settle-debt"));
+      return;
+    }
+
+    const delDebtBtn = target.closest("[data-del-debt]");
+    if (delDebtBtn) {
+      deleteDebt(delDebtBtn.getAttribute("data-del-debt"));
+      return;
+    }
+
+    const copyUpiBtn = target.closest("[data-copy-upi]");
+    if (copyUpiBtn) {
+      const upiVal = copyUpiBtn.getAttribute("data-copy-upi") || "";
+      if (upiVal && navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(upiVal).catch(() => {});
+      }
+      window.alert("UPI ID: " + upiVal);
+      return;
+    }
+
+    if (target.closest("#saveProfileBtn")) {
+      const nameVal = (document.getElementById("profileNameInput")?.value || "").trim();
+      const handleVal = sanitizeHandle(document.getElementById("profileUserIdInput")?.value || "");
+      const upiVal = (document.getElementById("profileUpiInput")?.value || "").trim();
+      if (!nameVal) {
+        window.alert("Display name cannot be empty.");
         return;
       }
-      d.status = "settled";
-      saveState();
-      render();
-    });
-  });
-  document.querySelectorAll("[data-upload-qr]").forEach((inp) => {
-    inp.addEventListener("change", async (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      const d = state.debts.find((x) => x.id === inp.dataset.uploadQr);
-      if (!d) return;
-      d.fixedQrDataUrl = await compressImage(file, 280);
-      saveState();
-      render();
-    });
-  });
-  document.querySelectorAll("[data-del-debt]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      if (!isAdmin) return;
-      state.debts = state.debts.filter((x) => x.id !== btn.dataset.delDebt);
-      saveState();
-      render();
-    });
-  });
-
-  document.getElementById("avatarFileInput")?.addEventListener("change", async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const dataUrl = await compressImage(file, 180);
-    state.members = state.members.map((m) => (m.id === activeUser.id ? { ...m, avatarDataUrl: dataUrl } : m));
-    saveState();
-    render();
-  });
-  document.getElementById("saveProfileBtn")?.addEventListener("click", () => {
-    const name = (document.getElementById("editNameInput")?.value || "").trim();
-    const handle = normalizeUserId(document.getElementById("editHandleInput")?.value || "");
-    const upiId = (document.getElementById("editUpiInput")?.value || "").trim();
-
-    if (!name) return window.alert("Name cannot be empty.");
-    if (handle.length < 3) return window.alert("@userId must be at least 3 characters.");
-    if (isUserIdTaken(handle, activeUser.id)) return window.alert("@" + handle + " is already taken.");
-    if (upiId && !upiId.includes("@")) return window.alert("Enter a valid UPI ID (example@bank).");
-
-    state.members = state.members.map((m) =>
-      m.id === activeUser.id ? { ...m, name, userId: handle, upiId } : m
-    );
-    saveState();
-    window.alert("Profile updated.");
-    render();
-  });
-
-  document.getElementById("unlockAdminBtn")?.addEventListener("click", () => {
-    if (verifyAdminPin()) render();
-  });
-  document.getElementById("addMemberBtn")?.addEventListener("click", () => {
-    if (!isAdmin) return;
-    const name = (document.getElementById("addMemberName")?.value || "").trim();
-    if (!name) return;
-    let base = normalizeUserId(name) || "member";
-    let candidate = base;
-    let n = 2;
-    while (isUserIdTaken(candidate)) candidate = base + n++;
-    state.members.push({
-      id: "u_" + Date.now().toString(36),
-      userId: candidate,
-      name,
-      email: "",
-      role: "member",
-      approved: true,
-      upiId: "",
-      avatarDataUrl: "",
-    });
-    saveState();
-    render();
-  });
-  document.querySelectorAll("[data-rm-member]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      if (!isAdmin) return;
-      const mid = btn.dataset.rmMember;
-      state.members = state.members.filter((m) => m.id !== mid);
-      saveState();
-      render();
-    });
-  });
-  document.getElementById("genInviteBtn")?.addEventListener("click", () => {
-    if (!isAdmin) return;
-    state.inviteCodes.unshift({ code: generateInviteCode(), createdAt: Date.now() });
-    saveState();
-    render();
-  });
-  document.querySelectorAll("[data-copy-inv]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      navigator.clipboard?.writeText(btn.dataset.copyInv);
-      window.alert("Copied invite code: " + btn.dataset.copyInv);
-    });
-  });
-  document.querySelectorAll("[data-del-inv]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      if (!isAdmin) return;
-      state.inviteCodes = state.inviteCodes.filter((c) => c.code !== btn.dataset.delInv);
-      saveState();
-      render();
-    });
-  });
-  document.getElementById("changePinBtn")?.addEventListener("click", () => {
-    if (!isAdminUnlocked()) return;
-    const next = window.prompt("New 4-digit Admin PIN:", getAdminPin());
-    if (!next) return;
-    const clean = next.trim();
-    if (!/^\d{4}$/.test(clean)) return window.alert("Enter 4 digits.");
-    localStorage.setItem(ADMIN_PIN_KEY, clean);
-    window.alert("PIN updated.");
-  });
-  document.getElementById("lockPinBtn")?.addEventListener("click", () => {
-    sessionStorage.removeItem(ADMIN_UNLOCK_KEY);
-    render();
-  });
-  document.getElementById("saveSyncBtn")?.addEventListener("click", () => {
-    const code = (document.getElementById("roomCodeInput")?.value || "").trim() || "hostel-circle";
-    const apiKey = (document.getElementById("cfgApiKey")?.value || "").trim();
-    const projectId = (document.getElementById("cfgProjectId")?.value || "").trim();
-    state.groupCode = code;
-    saveLocalOnly();
-    if (apiKey && projectId) {
-      localStorage.setItem(SYNC_CFG_KEY, JSON.stringify({ apiKey, projectId, authDomain: projectId + ".firebaseapp.com" }));
+      activeUser.name = nameVal;
+      if (handleVal) {
+        const taken = state.members.some((m) => m.id !== activeUser.id && m.userId === handleVal);
+        if (taken) {
+          window.alert("@" + handleVal + " is already taken.");
+          return;
+        }
+        activeUser.userId = handleVal;
+      }
+      activeUser.upiId = upiVal;
+      persistAndSync("Updated profile");
+      return;
     }
-    connectCloudIfConfigured();
-    render();
-  });
-  document.getElementById("exportBackupBtn")?.addEventListener("click", () => {
-    const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "udhar-backup-" + new Date().toISOString().slice(0, 10) + ".json";
-    a.click();
-    URL.revokeObjectURL(url);
-  });
+
+    if (target.closest("#addMemberBtn")) {
+      const inp = document.getElementById("newMemberName");
+      const rawName = (inp?.value || "").trim();
+      if (!rawName) return;
+      const baseHandle = sanitizeHandle(rawName) || "member";
+      let handle = baseHandle;
+      let n = 2;
+      while (state.members.some((m) => m.userId === handle)) {
+        handle = baseHandle + n++;
+      }
+      state.members.push({
+        id: "u_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 5),
+        userId: handle,
+        name: rawName,
+        email: "",
+        role: "member",
+        approved: true,
+        upiId: "",
+        avatarDataUrl: "",
+      });
+      if (inp) inp.value = "";
+      persistAndSync("Added " + rawName);
+      return;
+    }
+
+    const rmMemBtn = target.closest("[data-rm-member]");
+    if (rmMemBtn && isAdmin) {
+      const mid = rmMemBtn.getAttribute("data-rm-member");
+      if (mid && mid !== activeUser.id) {
+        state.members = state.members.filter((m) => m.id !== mid);
+        persistAndSync("Removed member");
+      }
+      return;
+    }
+
+    if (target.closest("#genInviteBtn") && isAdmin) {
+      const codeVal = "UDHAR-" + Math.random().toString(36).slice(2, 6).toUpperCase();
+      state.invites.unshift(codeVal);
+      persistAndSync("Generated invite code " + codeVal);
+      return;
+    }
+
+    if (target.closest("#changePinBtn") && isAdmin) {
+      const nextPin = window.prompt("Enter new 4-digit Admin PIN:", getAdminPin());
+      if (nextPin && /^\d{4}$/.test(nextPin.trim())) {
+        state.adminPin = nextPin.trim();
+        persistAndSync("Updated Admin PIN");
+      } else if (nextPin !== null) {
+        window.alert("PIN must be exactly 4 digits.");
+      }
+      return;
+    }
+
+    if (target.closest("#lockAdminBtn")) {
+      sessionStorage.removeItem(ADMIN_UNLOCK_KEY);
+      render();
+      return;
+    }
+
+    if (target.closest("#saveSyncBtn") && isAdmin) {
+      const roomVal = (document.getElementById("syncRoomInput")?.value || "").trim() || "hostel-circle";
+      const apiVal = (document.getElementById("syncApiKeyInput")?.value || "").trim();
+      const projVal = (document.getElementById("syncProjectIdInput")?.value || "").trim();
+      state.sync = { roomId: roomVal, apiKey: apiVal, projectId: projVal };
+      saveLocalOnly();
+      initCloudSync();
+      render();
+      return;
+    }
+
+    if (target.closest("#exportJsonBtn")) {
+      const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "udhar-backup.json";
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+  };
+
+  appRoot._udharInputHandler = (e) => {
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target) return;
+
+    if (target.id === "billTitle") {
+      localDraft.title = target.value;
+      saveUserDraft();
+      return;
+    }
+    if (target.id === "billDue") {
+      localDraft.dueDate = target.value;
+      saveUserDraft();
+      return;
+    }
+    if (target.hasAttribute("data-item-name")) {
+      const idx = Number(target.getAttribute("data-item-name"));
+      if (localDraft.items[idx]) {
+        localDraft.items[idx].name = target.value;
+        saveUserDraft();
+      }
+      return;
+    }
+    if (target.hasAttribute("data-item-qty")) {
+      const idx = Number(target.getAttribute("data-item-qty"));
+      if (localDraft.items[idx]) {
+        localDraft.items[idx].qty = Math.max(1, Number(target.value) || 1);
+        saveUserDraft();
+      }
+      return;
+    }
+    if (target.hasAttribute("data-item-price")) {
+      const idx = Number(target.getAttribute("data-item-price"));
+      if (localDraft.items[idx]) {
+        localDraft.items[idx].price = Math.max(0, Number(target.value) || 0);
+        saveUserDraft();
+      }
+    }
+  };
+
+  appRoot._udharChangeHandler = (e) => {
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target) return;
+
+    if (target.id === "billPayer") {
+      localDraft.payerId = target.value;
+      saveUserDraft();
+      render();
+      return;
+    }
+
+    if (target.id === "profileAvatarInput" && target.files && target.files[0]) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        activeUser.avatarDataUrl = String(reader.result || "");
+        persistAndSync("Updated photo");
+      };
+      reader.readAsDataURL(target.files[0]);
+      return;
+    }
+
+    if (target.hasAttribute("data-upload-qr") && target.files && target.files[0]) {
+      const debtId = target.getAttribute("data-upload-qr");
+      const reader = new FileReader();
+      reader.onload = () => {
+        const d = state.debts.find((x) => x.id === debtId);
+        if (d) {
+          d.fixedQrDataUrl = String(reader.result || "");
+          persistAndSync("Uploaded payment QR");
+        }
+      };
+      reader.readAsDataURL(target.files[0]);
+    }
+  };
+
+  appRoot.addEventListener("click", appRoot._udharClickHandler);
+  appRoot.addEventListener("input", appRoot._udharInputHandler);
+  appRoot.addEventListener("change", appRoot._udharChangeHandler);
 }
 
-connectCloudIfConfigured();
+
 render();
