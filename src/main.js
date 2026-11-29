@@ -28,6 +28,15 @@ const TABS = [
   { id: "settings", label: "Settings", drawerLabel: "Settings" },
 ];
 
+function escapeHtml(val) {
+  return String(val ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const sanitizeHandle = (raw) =>
   String(raw || "")
@@ -220,7 +229,7 @@ function saveState() {
         lastSyncError = "";
       })
       .catch((err) => {
-        lastSyncError = err?.code || err?.message || "Firestore write failed";
+        lastSyncError = err?.code || escapeHtml(err?.message) || "Firestore write failed";
       });
   }
 }
@@ -333,13 +342,13 @@ function initCloudSync() {
         }
       },
       (err) => {
-        lastSyncError = err?.code || err?.message || "Sync blocked";
+        lastSyncError = err?.code || escapeHtml(err?.message) || "Sync blocked";
         syncMode = "local";
         render();
       }
     );
   } catch (err) {
-    lastSyncError = err?.message || "Cloud init failed";
+    lastSyncError = escapeHtml(err?.message) || "Cloud init failed";
     syncMode = "local";
   }
 }
@@ -359,7 +368,7 @@ async function refreshFromCloudOnce() {
     }
     saveLocalOnly();
   } catch (err) {
-    lastSyncError = err?.code || err?.message || "Cloud read error";
+    lastSyncError = err?.code || escapeHtml(err?.message) || "Cloud read error";
   }
 }
 
@@ -565,7 +574,7 @@ function renderContactFooter() {
 function renderAuthScreen() {
   const s = state.session;
   const isAdminTab = s.pendingRole === "admin";
-  const syncNote = lastSyncError ? `<div style="margin-top:6px; color:#f9a8d4; font-size:0.78rem;">Sync: ${lastSyncError}</div>` : "";
+  const syncNote = lastSyncError ? `<div style="margin-top:6px; color:#f9a8d4; font-size:0.78rem;">Sync: ${escapeHtml(lastSyncError)}</div>` : "";
 
   return `
     <div class="auth-flow">
@@ -1488,7 +1497,7 @@ function bindMainEvents(activeUser) {
         saveLocalOnly();
         if (cloudDocRef && syncMode === "cloud") {
           await setDoc(cloudDocRef, { members: state.members, updatedAt: Date.now() }, { merge: true }).catch((err) => {
-            lastSyncError = err?.code || err?.message || "PFP sync issue";
+            lastSyncError = err?.code || escapeHtml(err?.message) || "PFP sync issue";
           });
         }
         notify("Profile photo updated");

@@ -9,6 +9,10 @@ on:
       - "public/manifest.webmanifest"
       - ".github/workflows/build-apk.yml"
 
+permissions:
+  contents: read
+  actions: write
+
 jobs:
   build_apk:
     runs-on: ubuntu-latest
@@ -47,7 +51,7 @@ jobs:
           mkdir -p /tmp/android-sdk apk-build
           cd apk-build
 
-          cat << 'TWEAK' > twa-manifest.json
+          cat << TWEAK > twa-manifest.json
           {
             "packageId": "com.nonstoppeble.udhar",
             "host": "nonstoppeble.github.io",
@@ -69,7 +73,7 @@ jobs:
             "splashScreenFadeOutDuration": 300,
             "signingKey": {
               "path": "../android-signing/udhar-release.keystore",
-              "alias": "udhar"
+              "alias": "$KEY_ALIAS"
             },
             "appVersionName": "1.0.0",
             "appVersionCode": 1,
@@ -81,8 +85,8 @@ jobs:
           }
           TWEAK
 
-          yes | bubblewrap update --skipPwaValidation --jdkPath="$JAVA_HOME" --androidSdkPath="/tmp/android-sdk" || true
-          yes | bubblewrap build --skipPwaValidation --jdkPath="$JAVA_HOME" --androidSdkPath="/tmp/android-sdk"
+          yes | bubblewrap update --skipPwaValidation --jdkPath="$JAVA_HOME" --androidSdkPath="/tmp/android-sdk"
+          printf "%s\n%s\ny\n" "$STORE_PASS" "$STORE_PASS" | bubblewrap build --skipPwaValidation --jdkPath="$JAVA_HOME" --androidSdkPath="/tmp/android-sdk"
 
       - name: Package APK + SHA-256 checksum
         run: |
