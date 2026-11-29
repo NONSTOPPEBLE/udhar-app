@@ -37,6 +37,20 @@ function escapeHtml(val) {
     .replace(/'/g, "&#39;");
 }
 
+function hashSecret(raw) {
+  const str = String(raw ?? "");
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + i;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return "h_" + (h1 >>> 0).toString(16) + "_" + (h2 >>> 0).toString(16);
+}
+
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const sanitizeHandle = (raw) =>
   String(raw || "")
@@ -54,11 +68,11 @@ function makeMemberRecord({ id, userId = "", name = "Member", email = "", passwo
   const cleanEmail = String(email || "").trim().toLowerCase();
   const cleanHandle = sanitizeHandle(userId || defaultPasswordFromEmail(cleanEmail) || name);
   return {
-    id: id || "u_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 5),
+    id: id || "u_" + Date.now().toString(36) + "_" + (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID().slice(0, 8) : Date.now().toString(36)),
     userId: cleanHandle,
     name: String(name || cleanHandle || "Member").trim(),
     email: cleanEmail,
-    password: String(password || defaultPasswordFromEmail(cleanEmail) || cleanHandle || "udhar123").trim(),
+    passwordHash: hashSecret(String(password || defaultPasswordFromEmail(cleanEmail) || cleanHandle || "udhar123").trim()),
     role,
     approved: true,
     upiId: String(upiId || "").trim(),
@@ -529,7 +543,7 @@ function createDebts() {
     if (m.id === payerId) continue;
     const amt = totals[m.id] || 0;
     if (amt <= 0) continue;
-    const newDebtId = "d_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6);
+    const newDebtId = "d_" + Date.now() + "_" + (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID().slice(0, 8) : Date.now().toString(36));
     if (state.session.userId) markAlertKeysSeen(state.session.userId, [`new:${newDebtId}`]);
     state.debts.unshift({
       id: newDebtId,
@@ -1099,15 +1113,17 @@ function bindAuthEvents() {
       let member = state.members.find((m) => (m.email || "").trim().toLowerCase() === email);
 
       if (member) {
-        const expectedPwd = member.password || defaultPasswordFromEmail(member.email);
-        if (password !== expectedPwd) {
+        const matchesStored = member.passwordHash
+          ? hashSecret(password) === member.passwordHash
+          : password === (member.password || defaultPasswordFromEmail(member.email));
+        if (!matchesStored) {
           return window.alert("Incorrect password. Default password is your email prefix before @.");
         }
         if (member.role === "admin" && !verifyAdminPin(`Enter 4-digit Admin PIN for ${ADMIN_EMAIL}:`)) return;
         member = {
           ...member,
           userId: !state.members.some((x) => x.id !== member.id && sanitizeHandle(x.userId) === handle) ? handle : member.userId,
-          password: member.password || password,
+          passwordHash: member.passwordHash || hashSecret(password),
           updatedAt: Date.now(),
         };
         state.members = state.members.map((m) => (m.id === member.id ? member : m));
@@ -1360,7 +1376,7 @@ function bindMainEvents(activeUser) {
       me.name = nameVal;
       if (handleVal) me.userId = handleVal;
       me.upiId = upiVal;
-      if (pwdVal) me.password = pwdVal;
+      if (pwdVal) me.passwordHash = hashSecret(pwdVal);
       me.updatedAt = Date.now();
       return persistAndSync("Profile saved");
     }
