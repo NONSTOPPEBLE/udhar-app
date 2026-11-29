@@ -689,3 +689,43 @@ select:focus {
   justify-content: space-between;
   gap: 10px;
 }
+
+
+@keyframes pulseDueOwe {
+  0%, 100% {
+    border-left-color: var(--accent);
+    background-color: rgba(236, 72, 153, 0.04);
+  }
+  50% {
+    border-left-color: #f9a8d4;
+    background-color: rgba(236, 72, 153, 0.11);
+  }
+}
+
+@keyframes pulseDueGet {
+  0%, 100% {
+    border-left-color: var(--ok);
+    background-color: rgba(16, 185, 129, 0.04);
+  }
+  50% {
+    border-left-color: #6ee7b7;
+    background-color: rgba(16, 185, 129, 0.10);
+  }
+}
+
+.debt-line.open-owe {
+  border-left: 3px solid var(--accent);
+  padding-left: 12px;
+  animation: pulseDueOwe 2.4s ease-in-out infinite;
+}
+
+.debt-line.open-get {
+  border-left: 3px solid var(--ok);
+  padding-left: 12px;
+  animation: pulseDueGet 2.4s ease-in-out infinite;
+}
+
+.debt-line.open-other {
+  border-left: 3px solid var(--border-strong);
+  padding-left: 12px;
+}

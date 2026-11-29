@@ -821,7 +821,12 @@ function renderDuesTab(currentUserId, isAdmin) {
               : "Pending";
 
           return `
-            <div class="debt-line">
+            ${(() => {
+    if (d.status === "settled") return '<div class="debt-line">';
+    if (d.debtorId === currentUserId) return '<div class="debt-line open-owe">';
+    if (d.payerId === currentUserId) return '<div class="debt-line open-get">';
+    return '<div class="debt-line open-other">';
+  })()}
               <div class="debt-top">
                 <div>
                   <div style="font-weight:700;">${getMemberName(d.debtorId)} \u2192 ${getMemberName(d.payerId)}</div>
@@ -1257,10 +1262,15 @@ function bindMainEvents(activeUser, isAdmin) {
   });
 
   document.querySelectorAll("[data-nav]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.activeTab = btn.dataset.nav;
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const targetTab = btn.getAttribute("data-nav");
+      if (!targetTab) return;
+      state.activeTab = targetTab;
       menuOpen = false;
       saveLocalOnly();
+      window.scrollTo({ top: 0, behavior: "instant" });
       render();
     });
   });
