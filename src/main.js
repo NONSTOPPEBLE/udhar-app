@@ -945,25 +945,24 @@ function renderAuthScreen() {
         </div>
       
 
-        <div class="creator-spotlight">
-          <div class="creator-label">Engineered &amp; Maintained By</div>
+                <div class="creator-spotlight">
+          <div class="creator-label">Built by</div>
           <div class="creator-name-highlight">Vatsal Gavit</div>
-          <p class="creator-bio">
-            Computer Engineering • <strong>BVM Engineering College</strong><br/>
-            Full-Stack Web, 3D Experiences &amp; Real-Time Apps
-          </p>
-          <div class="creator-socials">
+          <div class="creator-socials" style="margin-top:0.65rem;">
             <a class="creator-chip" href="https://github.com/NONSTOPPEBLE" target="_blank" rel="noopener noreferrer">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56v-2.02c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.59.23 2.76.11 3.05.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+              <span>GitHub</span>
               <span class="handle-hl">@NONSTOPPEBLE</span>
             </a>
             <a class="creator-chip" href="https://instagram.com/vatsal.gavitt" target="_blank" rel="noopener noreferrer">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="20" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1" fill="currentColor"/></svg>
+              <span>Instagram</span>
               <span class="handle-hl">@vatsal.gavitt</span>
             </a>
-            <a class="creator-chip" href="https://instagram.com/nonstoppeble09" target="_blank" rel="noopener noreferrer">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="20" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1" fill="currentColor"/></svg>
-              <span class="handle-hl">@nonstoppeble09</span>
+            <a class="creator-chip" href="https://www.linkedin.com/in/vatsal-gavit-787608274" target="_blank" rel="noopener noreferrer">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M19 3A2 2 0 0 1 21 5V19A2 2 0 0 1 19 21H5A2 2 0 0 1 3 19V5A2 2 0 0 1 5 3H19ZM8.34 17.34V10.67H6.12V17.34H8.34ZM7.23 9.76C8.01 9.76 8.5 9.24 8.5 8.59C8.48 7.92 8.01 7.42 7.25 7.42C6.49 7.42 6 7.92 6 8.59C6 9.24 6.47 9.76 7.22 9.76H7.23ZM17.88 17.34V13.57C17.88 11.55 16.8 10.61 15.36 10.61C14.2 10.61 13.68 11.25 13.39 11.7V10.67H11.17C11.2 11.15 11.17 17.34 11.17 17.34H13.39V13.62C13.39 13.42 13.41 13.22 13.47 13.08C13.63 12.68 13.99 12.27 14.6 12.27C15.39 12.27 15.66 12.87 15.66 13.75V17.34H17.88Z"/></svg>
+              <span>LinkedIn</span>
+              <span class="handle-hl">Vatsal Gavit</span>
             </a>
           </div>
         </div>
