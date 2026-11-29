@@ -12,6 +12,7 @@ import {
   isSignInWithEmailLink,
   signInWithEmailLink,
   signOut,
+  onAuthStateChanged,
 } from "firebase/auth";
 
 const STORAGE_KEY = "udhar_ledger_v8";
@@ -87,6 +88,7 @@ let syncMode = "local";
 let unsubscribeCloud = null;
 let presenceTimer = null;
 let menuOpen = false;
+let authChecking = false;
 let subtleAlertText = "";
 let subtleAlertTimer = null;
 const qrCache = new Map();
@@ -419,7 +421,7 @@ function connectCloudIfConfigured() {
   if (!cfg?.apiKey || !cfg?.projectId) {
     cloudDocRef = null;
     syncMode = "local";
-    return;
+    return Promise.resolve();
   }
 
   try {
@@ -428,33 +430,12 @@ function connectCloudIfConfigured() {
     cloudDb = db;
     firebaseAuth = getAuth(app);
 
-    getRedirectResult(firebaseAuth)
-      .then((res) => {
-        if (res?.user) handleGoogleUserProfile(res.user);
-      })
-      .catch(() => {});
-
-    if (isSignInWithEmailLink(firebaseAuth, window.location.href)) {
-      let savedEmail = localStorage.getItem(EMAIL_LINK_STORAGE_KEY) || "";
-      if (!savedEmail) {
-        savedEmail = window.prompt("Confirm your email address to complete sign-in:") || "";
-      }
-      if (savedEmail) {
-        signInWithEmailLink(firebaseAuth, normalizeEmail(savedEmail), window.location.href)
-          .then((res) => {
-            localStorage.removeItem(EMAIL_LINK_STORAGE_KEY);
-            window.history.replaceState({}, document.title, window.location.pathname);
-            if (res?.user) handleGoogleUserProfile(res.user);
-          })
-          .catch(() => {});
-      }
-    }
-    const code =
+    const codeSlug =
       (state.groupCode || "hostel-circle")
         .trim()
         .toLowerCase()
         .replace(/[^a-z0-9-_]/g, "-") || "hostel-circle";
-    cloudDocRef = doc(db, "udhar_groups", code);
+    cloudDocRef = doc(db, "udhar_groups", codeSlug);
     syncMode = "cloud";
 
     unsubscribeCloud = onSnapshot(cloudDocRef, (snap) => {
@@ -478,14 +459,53 @@ function connectCloudIfConfigured() {
           debts: Array.isArray(remote.debts) ? remote.debts : state.debts,
         };
         saveLocalOnly();
-        render();
+        if (!authChecking) render();
       } else {
         saveState();
       }
     });
+
+    // Listen to Firebase Auth state changes so redirect sign-ins never get dropped
+    onAuthStateChanged(firebaseAuth, async (user) => {
+      if (user && !state.session.loggedIn && state.session.stage === "auth") {
+        await handleGoogleUserProfile(user);
+      }
+    });
+
+    authChecking = true;
+    return getRedirectResult(firebaseAuth)
+      .then(async (res) => {
+        if (res?.user) {
+          await handleGoogleUserProfile(res.user);
+        } else if (isSignInWithEmailLink(firebaseAuth, window.location.href)) {
+          let savedEmail = localStorage.getItem(EMAIL_LINK_STORAGE_KEY) || "";
+          if (!savedEmail) {
+            savedEmail = window.prompt("Confirm your email address to complete sign-in:") || "";
+          }
+          if (savedEmail) {
+            const linkRes = await signInWithEmailLink(
+              firebaseAuth,
+              normalizeEmail(savedEmail),
+              window.location.href
+            );
+            localStorage.removeItem(EMAIL_LINK_STORAGE_KEY);
+            window.history.replaceState({}, document.title, window.location.pathname);
+            if (linkRes?.user) await handleGoogleUserProfile(linkRes.user);
+          }
+        }
+      })
+      .catch((err) => {
+        console.warn("Redirect auth check:", err?.code || err?.message);
+      })
+      .finally(() => {
+        authChecking = false;
+        render();
+      });
   } catch {
     cloudDocRef = null;
     syncMode = "local";
+    authChecking = false;
+    return Promise.resolve();
   }
 }
 
@@ -1530,6 +1550,11 @@ function bindAuthEvents() {
       window.alert("Firebase Auth is not configured yet. Add API Key & Project ID in Settings -> Room Sync.");
       return;
     }
+    const btn = document.getElementById("googleSignInBtn");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Connecting to Google...";
+    }
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: "select_account" });
     try {
@@ -1538,11 +1563,17 @@ function bindAuthEvents() {
         await handleGoogleUserProfile(result.user);
       }
     } catch (err) {
-      if (err?.code === "auth/popup-blocked" || err?.code === "auth/cancelled-popup-request") {
+      if (err?.code === "auth/popup-blocked") {
         await signInWithRedirect(firebaseAuth, provider);
         return;
       }
-      window.alert("Google Sign-In error: " + (err?.message || "Enable Google provider & domain in Firebase Console."));
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = '<span style="color:#4285F4; font-weight:900;">G</span> Continue with Google';
+      }
+      if (err?.code !== "auth/popup-closed-by-user") {
+        window.alert("Google Sign-In error (" + (err?.code || "unknown") + "): " + (err?.message || "Check Firebase Auth settings."));
+      }
     }
   });
 
@@ -2128,5 +2159,5 @@ function bindMainEvents(activeUser, isAdmin) {
   appRoot.addEventListener("change", appRoot._udharChangeHandler);
 }
 
-connectCloudIfConfigured();
 render();
+connectCloudIfConfigured();
