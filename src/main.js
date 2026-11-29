@@ -2335,6 +2335,13 @@ if (typeof window !== "undefined") {
     initThemeDemoAndUpiExample();
   }
 }
+if (typeof window !== "undefined") {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initCleanUdharChrome, { once: true });
+  } else {
+    initCleanUdharChrome();
+  }
+}
 
 
 function initCleanUdharChrome() {
@@ -2365,38 +2372,84 @@ function initCleanUdharChrome() {
           white-space: nowrap;
         }
         html[data-theme="light"], body[data-theme="light"] {
-          background-color: #f8fafc !important;
+          --bg-canvas: #f3f6f4 !important;
+          --bg-surface: #ffffff !important;
+          --bg-card: #ffffff !important;
+          --bg-elevated: #eef3f0 !important;
+          --text-primary: #0f172a !important;
+          --text-secondary: #334155 !important;
+          --text-muted: #64748b !important;
+          --border: #d8e2dc !important;
+          --border-strong: #cbd5e1 !important;
+          --accent: #15803d !important;
+          background-color: #f3f6f4 !important;
           color: #0f172a !important;
         }
-        body[data-theme="light"] .udhar-hdr-toggle {
-          background: #e2e8f0 !important;
+        body[data-theme="light"] header,
+        body[data-theme="light"] .topbar,
+        body[data-theme="light"] .app-header {
+          background: linear-gradient(180deg, #e3f0e9 0%, #d8eae0 100%) !important;
           color: #0f172a !important;
-          border-color: #cbd5e1 !important;
+          border-bottom: 1px solid #b9d4c6 !important;
+        }
+        body[data-theme="light"] header *,
+        body[data-theme="light"] .topbar *,
+        body[data-theme="light"] .app-header * {
+          color: #0f172a !important;
+        }
+        body[data-theme="light"] #hamburgerBtn,
+        body[data-theme="light"] #signOutBtn,
+        body[data-theme="light"] .udhar-hdr-toggle {
+          background: #ffffff !important;
+          color: #0f172a !important;
+          border: 1px solid #b9d4c6 !important;
+        }
+        body[data-theme="light"] label {
+          color: #334155 !important;
+          font-weight: 600 !important;
+        }
+        body[data-theme="light"] .preset-pill,
+        body[data-theme="light"] .chip,
+        body[data-theme="light"] .btn-ghost {
+          background: #ffffff !important;
+          color: #1e293b !important;
+          border: 1px solid #cbd5e1 !important;
+        }
+        body[data-theme="light"] .preset-pill.active,
+        body[data-theme="light"] .chip.selected,
+        body[data-theme="light"] .btn-primary {
+          background: #15803d !important;
+          color: #ffffff !important;
+          border-color: #15803d !important;
         }
         body[data-theme="light"] .line-block,
         body[data-theme="light"] .card,
         body[data-theme="light"] .panel {
           background: #ffffff !important;
           color: #0f172a !important;
-          border-color: #e2e8f0 !important;
+          border: 1px solid #d8e2dc !important;
+          box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
         }
         body[data-theme="light"] input,
         body[data-theme="light"] select,
         body[data-theme="light"] textarea {
-          background: #ffffff !important;
+          background: #f8faf9 !important;
           color: #0f172a !important;
-          border-color: #cbd5e1 !important;
+          border: 1px solid #cbd5e1 !important;
         }
         body[data-theme="light"] .udhar-bottom-nav {
-          background: rgba(255, 255, 255, 0.97) !important;
-          border-top-color: #e2e8f0 !important;
+          background: rgba(255, 255, 255, 0.98) !important;
+          border-top: 1px solid #d8e2dc !important;
         }
         body[data-theme="light"] .udhar-bnav-btn {
           color: #475569 !important;
         }
         body[data-theme="light"] .udhar-bnav-btn.active {
-          color: #db2777 !important;
-          background: rgba(219, 39, 119, 0.1) !important;
+          color: #15803d !important;
+          background: rgba(21, 128, 61, 0.12) !important;
+        }
+        body[data-theme="light"] .udhar-bnav-badge {
+          background: #15803d !important;
         }
         .udhar-bottom-nav {
           position: fixed;
@@ -2429,8 +2482,8 @@ function initCleanUdharChrome() {
           position: relative;
         }
         .udhar-bnav-btn.active {
-          color: #ec4899;
-          background: rgba(236, 72, 153, 0.12);
+          color: #10b981;
+          background: rgba(16, 185, 129, 0.14);
         }
         .udhar-bnav-badge {
           position: absolute;
@@ -2440,7 +2493,7 @@ function initCleanUdharChrome() {
           height: 16px;
           padding: 0 4px;
           border-radius: 999px;
-          background: #ec4899;
+          background: #10b981;
           color: #fff;
           font-size: 0.65rem;
           font-weight: 700;
@@ -2454,9 +2507,9 @@ function initCleanUdharChrome() {
           margin-top: 8px;
           padding: 10px 12px;
           border-radius: 10px;
-          border: 1px dashed #ec4899;
-          background: rgba(236, 72, 153, 0.08);
-          color: #ec4899;
+          border: 1px dashed #15803d;
+          background: rgba(21, 128, 61, 0.08);
+          color: #15803d;
           font-size: 0.85rem;
           font-weight: 700;
           cursor: pointer;
@@ -2505,37 +2558,43 @@ function initCleanUdharChrome() {
     applyTheme(saved);
   }
 
-  function renderEntriesStatement() {
+  function renderPersonalStatement() {
     const uid = state?.session?.userId;
-    const debts = Array.isArray(state?.debts) ? state.debts : [];
+    const allDebts = Array.isArray(state?.debts) ? state.debts : [];
+    // Strictly show only entries involving the logged-in user (their owe / debt or paid by them)
+    const myDebts = uid
+      ? allDebts.filter((d) => d && (d.debtorId === uid || d.payerId === uid))
+      : [];
     const fmt = (n) => (typeof formatRupees === "function" ? formatRupees(n) : String(Math.round((Number(n) || 0) * 100) / 100));
 
     return `
       <div style="padding-bottom:78px;">
         <div class="section-bar">
-          <h2>Statement</h2>
-          <span style="font-size:0.78rem; color:#94a3b8;">${debts.length} entries</span>
+          <h2>My History</h2>
+          <span style="font-size:0.78rem; color:#64748b;">${myDebts.length} entries</span>
         </div>
-        ${debts.length
-          ? debts.map((d) => {
+        ${myDebts.length
+          ? myDebts.map((d) => {
               const payerName = typeof getMemberName === "function" ? getMemberName(d.payerId) : d.payerId;
               const debtorName = typeof getMemberName === "function" ? getMemberName(d.debtorId) : d.debtorId;
               const isSettled = d.status === "settled";
-              const color = isSettled ? "#10b981" : d.debtorId === uid ? "#ec4899" : "#38bdf8";
+              const iOwe = d.debtorId === uid && d.payerId !== uid;
+              const labelKind = iOwe ? "You Owe" : "Owed to You";
+              const color = isSettled ? "#16a34a" : iOwe ? "#dc2626" : "#0284c7";
               return `
                 <div class="line-block" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
                   <div>
                     <div style="font-weight:600; font-size:0.9rem;">${escapeHtml(d.title || "Shared Bill")}</div>
-                    <div style="font-size:0.78rem; color:#94a3b8;">${escapeHtml(debtorName)} → ${escapeHtml(payerName)} · ${escapeHtml(d.createdAt || "")}</div>
+                    <div style="font-size:0.78rem; color:#64748b;">${labelKind} · ${escapeHtml(debtorName)} → ${escapeHtml(payerName)} · ${escapeHtml(d.createdAt || "")}</div>
                   </div>
                   <div style="text-align:right;">
-                    <div style="font-weight:700; color:${color};">₹${fmt(d.amount)}</div>
-                    <div style="font-size:0.72rem; color:#94a3b8;">${isSettled ? "Settled" : "Pending"}</div>
+                    <div style="font-weight:700; color:${color};">${iOwe ? "-" : "+"}₹${fmt(d.amount)}</div>
+                    <div style="font-size:0.72rem; color:#64748b;">${isSettled ? "Settled" : "Pending"}</div>
                   </div>
                 </div>
               `;
             }).join("")
-          : `<div class="line-block" style="color:#94a3b8; font-size:0.86rem;">No entries yet.</div>`
+          : `<div class="line-block" style="color:#64748b; font-size:0.86rem;">No personal debts or history yet.</div>`
         }
       </div>
     `;
@@ -2583,8 +2642,8 @@ function initCleanUdharChrome() {
     const appEl = document.getElementById("app");
     if (appEl && activeTab === "statement") {
       const target = appEl.querySelector("main") || appEl.querySelector(".tab-panel") || appEl;
-      if (target && !target.querySelector("[data-udhar-entries-stmt]")) {
-        target.innerHTML = `<div data-udhar-entries-stmt="1">${renderEntriesStatement()}</div>`;
+      if (target && !target.querySelector("[data-udhar-personal-stmt]")) {
+        target.innerHTML = `<div data-udhar-personal-stmt="1">${renderPersonalStatement()}</div>`;
       }
     }
 
