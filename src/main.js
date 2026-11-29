@@ -2020,3 +2020,257 @@ if (typeof window !== "undefined") {
     initBottomNavAndStatement();
   }
 }
+
+
+function initThemeDemoAndUpiExample() {
+  const THEME_KEY = "udhar_theme_mode_v1";
+  const DEMO_UPI_ID = "9408719207@ybl";
+
+  function applyThemeMode(mode) {
+    const cleanMode = mode === "light" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", cleanMode);
+    document.body.setAttribute("data-theme", cleanMode);
+    try {
+      localStorage.setItem(THEME_KEY, cleanMode);
+    } catch {}
+
+    let styleEl = document.getElementById("udharLightThemeStyle");
+    if (!styleEl) {
+      styleEl = document.createElement("style");
+      styleEl.id = "udharLightThemeStyle";
+      styleEl.textContent = `
+        html[data-theme="light"], body[data-theme="light"] {
+          background-color: #f4f6f9 !important;
+          color: #0f172a !important;
+        }
+        body[data-theme="light"] .line-block,
+        body[data-theme="light"] .udhar-stmt-card {
+          background: #ffffff !important;
+          color: #0f172a !important;
+          border-color: #cbd5e1 !important;
+        }
+        body[data-theme="light"] .udhar-bottom-nav {
+          background: rgba(255, 255, 255, 0.96) !important;
+          border-top-color: #cbd5e1 !important;
+        }
+        body[data-theme="light"] .udhar-bnav-btn {
+          color: #475569 !important;
+        }
+        body[data-theme="light"] .udhar-bnav-btn.active {
+          color: #db2777 !important;
+          background: rgba(219, 39, 119, 0.1) !important;
+        }
+        .udhar-theme-toggle-btn {
+          appearance: none;
+          border: 1px solid #334155;
+          background: rgba(30, 41, 59, 0.85);
+          color: #f8fafc;
+          border-radius: 999px;
+          padding: 5px 10px;
+          font-size: 0.74rem;
+          font-weight: 600;
+          cursor: pointer;
+          line-height: 1.2;
+        }
+        body[data-theme="light"] .udhar-theme-toggle-btn {
+          border-color: #cbd5e1;
+          background: #e2e8f0;
+          color: #0f172a;
+        }
+        .udhar-demo-btn {
+          appearance: none;
+          width: 100%;
+          margin-top: 8px;
+          padding: 10px 12px;
+          border-radius: 10px;
+          border: 1px dashed #ec4899;
+          background: rgba(236, 72, 153, 0.08);
+          color: #ec4899;
+          font-size: 0.85rem;
+          font-weight: 700;
+          cursor: pointer;
+        }
+      `;
+      document.head.appendChild(styleEl);
+    }
+
+    const btn = document.getElementById("udharThemeToggleBtn");
+    if (btn) {
+      btn.textContent = cleanMode === "light" ? "Dark" : "Light";
+      btn.setAttribute("aria-label", cleanMode === "light" ? "Switch to dark theme" : "Switch to light theme");
+    }
+  }
+
+  function ensureHeaderThemeToggle() {
+    const appEl = document.getElementById("app");
+    if (!appEl) return;
+    const header =
+      appEl.querySelector("header") ||
+      appEl.querySelector(".topbar") ||
+      appEl.querySelector(".app-header") ||
+      appEl.firstElementChild;
+    if (!header || header.querySelector("#udharThemeToggleBtn")) return;
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.id = "udharThemeToggleBtn";
+    btn.className = "udhar-theme-toggle-btn";
+    btn.style.marginLeft = "auto";
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const current = document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+      applyThemeMode(current === "light" ? "dark" : "light");
+    });
+
+    header.appendChild(btn);
+    const saved = (() => {
+      try {
+        return localStorage.getItem(THEME_KEY) || "dark";
+      } catch {
+        return "dark";
+      }
+    })();
+    applyThemeMode(saved);
+  }
+
+  function enterLocalOnlyDemo() {
+    if (typeof state === "undefined" || !state) return;
+    window.__udharDemoMode = true;
+    const demoMembers = [
+      { id: "demo_u1", userId: "vatsal", name: "Vatsal", email: "demo.vatsal@local.test", role: "admin", upiId: DEMO_UPI_ID },
+      { id: "demo_u2", userId: "henil", name: "Henil", email: "demo.henil@local.test", role: "member", upiId: DEMO_UPI_ID },
+      { id: "demo_u3", userId: "darshan", name: "Darshan", email: "demo.darshan@local.test", role: "member", upiId: DEMO_UPI_ID },
+    ];
+    state.members = demoMembers;
+    state.debts = [
+      {
+        id: "demo_d1",
+        title: "Snacks & Chai",
+        payerId: "demo_u1",
+        debtorId: "demo_u2",
+        amount: 45,
+        itemsBreakdown: ["Snacks 3x (₹45)"],
+        dueDate: "2026-12-02",
+        createdAt: "2026-11-30",
+        status: "pending",
+        updatedAt: Date.now(),
+      },
+      {
+        id: "demo_d2",
+        title: "Snacks & Chai",
+        payerId: "demo_u1",
+        debtorId: "demo_u3",
+        amount: 30,
+        itemsBreakdown: ["Snacks 2x (₹30)"],
+        dueDate: "2026-12-02",
+        createdAt: "2026-11-30",
+        status: "pending",
+        updatedAt: Date.now(),
+      },
+    ];
+    state.session = {
+      loggedIn: true,
+      userId: "demo_u1",
+      role: "admin",
+      isDemo: true,
+      pendingEmail: "",
+      pendingName: "Vatsal",
+      pendingRole: "admin",
+    };
+    if (typeof localDraft !== "undefined" && typeof makeEmptyDraft === "function") {
+      localDraft = makeEmptyDraft(state.members);
+    }
+    if (typeof render === "function") {
+      render();
+    }
+  }
+
+  function ensureLoginDemoButton() {
+    if (typeof state !== "undefined" && state?.session?.loggedIn) {
+      document.getElementById("udharLoginDemoBtn")?.remove();
+      return;
+    }
+    const appEl = document.getElementById("app");
+    if (!appEl || appEl.querySelector("#udharLoginDemoBtn")) return;
+
+    const anchorBtn =
+      document.getElementById("memberLoginBtn") ||
+      document.getElementById("adminSignInBtn") ||
+      appEl.querySelector("button[type=\"submit\"]") ||
+      appEl.querySelector("button");
+
+    const demoBtn = document.createElement("button");
+    demoBtn.type = "button";
+    demoBtn.id = "udharLoginDemoBtn";
+    demoBtn.className = "udhar-demo-btn";
+    demoBtn.textContent = "Try Local Demo (No Firebase Save)";
+    demoBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      enterLocalOnlyDemo();
+    });
+
+    if (anchorBtn && anchorBtn.parentElement) {
+      anchorBtn.parentElement.insertBefore(demoBtn, anchorBtn.nextSibling);
+    } else {
+      appEl.appendChild(demoBtn);
+    }
+  }
+
+  // Ensure buildUpiLink uses 9408719207@ybl as fallback UPI example when no payer UPI is set
+  if (typeof buildUpiLink === "function" && !window.__udharDemoUpiWrapped) {
+    window.__udharDemoUpiWrapped = true;
+    const origBuildUpi = buildUpiLink;
+    buildUpiLink = function wrappedBuildUpiLink(debt) {
+      const link = origBuildUpi(debt);
+      if (link) return link;
+      const amt = Math.max(1, Math.round(Number(debt?.amount || 15)));
+      const pn = typeof getMemberName === "function" ? getMemberName(debt?.payerId) : "Vatsal";
+      return `upi://pay?pa=${encodeURIComponent(DEMO_UPI_ID)}&pn=${encodeURIComponent(pn || "Vatsal")}&am=${amt}&cu=INR`;
+    };
+  }
+
+  // Keep local demo sessions strictly off Firebase cloud writes
+  if (typeof persistAndSync === "function" && !window.__udharDemoSyncGuard) {
+    window.__udharDemoSyncGuard = true;
+    const origPersist = persistAndSync;
+    persistAndSync = function guardedPersistAndSync(msg = "") {
+      if (window.__udharDemoMode || state?.session?.isDemo) {
+        if (typeof notify === "function") notify(msg ? `${msg} (Local Demo)` : "Local Demo updated");
+        if (typeof render === "function") render();
+        return;
+      }
+      return origPersist.apply(this, arguments);
+    };
+  }
+
+  const savedTheme = (() => {
+    try {
+      return localStorage.getItem(THEME_KEY) || "dark";
+    } catch {
+      return "dark";
+    }
+  })();
+  applyThemeMode(savedTheme);
+  ensureHeaderThemeToggle();
+  ensureLoginDemoButton();
+
+  if (typeof render === "function" && !window.__udharThemeDemoRenderWrapped) {
+    window.__udharThemeDemoRenderWrapped = true;
+    const prevRender = render;
+    render = function wrappedThemeDemoRender(...args) {
+      const out = prevRender.apply(this, args);
+      ensureHeaderThemeToggle();
+      ensureLoginDemoButton();
+      return out;
+    };
+  }
+}
+
+if (typeof window !== "undefined") {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initThemeDemoAndUpiExample, { once: true });
+  } else {
+    initThemeDemoAndUpiExample();
+  }
+}
