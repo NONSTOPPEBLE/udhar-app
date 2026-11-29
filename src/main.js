@@ -318,8 +318,8 @@ function initCloudSync() {
     syncMode = "cloud";
 
     unsubscribeCloud = onSnapshot(
-      cloudDocRef,
-      (snap) => {
+      cloudDocRef, (snap) => {
+      syncActiveSessionWithMembers();
         lastSyncError = "";
         if (!snap.exists()) {
           if (!hasLoadedRemoteOnce) {
@@ -986,6 +986,7 @@ function renderSettingsTab(activeUser, isAdmin) {
 }
 
 function render() {
+  syncActiveSessionWithMembers();
   const root = document.getElementById("app");
   if (!state.session.loggedIn) {
     root.innerHTML = renderAuthScreen();
