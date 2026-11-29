@@ -1,7 +1,7 @@
 import QRCode from "qrcode";
 import "./style.css";
 import { initializeApp } from "firebase/app";
-import { getFirestore, doc, onSnapshot, setDoc } from "firebase/firestore";
+import { getFirestore, doc, getDoc, onSnapshot, setDoc } from "firebase/firestore";
 
 const STORAGE_KEY = "udhar_ledger_v8";
 const ADMIN_EMAIL = "vatsalgame28@gmail.com";
@@ -106,6 +106,7 @@ const qrCache = new Map();
 
 let lastSyncError = "";
 let hasLoadedRemoteOnce = false;
+let isSubmittingInvite = false;
 
 function mergeById(localArr = [], remoteArr = [], key = "id") {
   const map = new Map();
@@ -1419,37 +1420,79 @@ function bindAuthEvents() {
     }
   });
 
-  document.getElementById("submitInviteBtn")?.addEventListener("click", () => {
+  document.getElementById("submitInviteBtn")?.addEventListener("click", async () => {
+    if (isSubmittingInvite) return;
+    const btn = document.getElementById("submitInviteBtn");
     const code = (document.getElementById("inviteCodeInput")?.value || "").trim().toUpperCase();
-    const idx = state.inviteCodes.findIndex((c) => String(typeof c === "string" ? c : c?.code || "").trim().toUpperCase() === code);
-    if (idx === -1) {
-      window.alert("Invalid invite code.");
+    if (!code) {
+      window.alert("Enter the invite code from Admin.");
       return;
     }
 
-    state.inviteCodes.splice(idx, 1);
-    const email = state.session.pendingEmail;
-    const defaultName = state.session.pendingName || email.split("@")[0];
-    const newId = "u_" + Date.now().toString(36);
+    isSubmittingInvite = true;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Checking Code...";
+    }
 
-    state.members.push({
-      id: newId,
-      userId: "",
-      name: defaultName,
-      email,
-      role: "member",
-      approved: true,
-      upiId: "",
-      avatarDataUrl: "",
-    });
+    try {
+      // If cloud is configured, fetch latest remote inviteCodes first so recent codes aren't missed
+      if (cloudDocRef && syncMode === "cloud") {
+        try {
+          const snap = await getDoc(cloudDocRef);
+          if (snap.exists()) {
+            const remote = snap.data() || {};
+            state.inviteCodes = mergeInviteCodes(state.inviteCodes, remote.inviteCodes);
+            if (Array.isArray(remote.members) && remote.members.length) {
+              state.members = enforceAdminEmail(mergeById(state.members, remote.members, "id"));
+            }
+          }
+        } catch (err) {
+          console.warn("Invite code cloud refresh warning:", err);
+        }
+      }
 
-    state.session.userId = newId;
-    state.session.role = "member";
-    state.session.pendingName = defaultName;
-    state.session.stage = "username";
-    localDraft = loadUserDraft(newId, state.members);
-    saveState();
-    render();
+      const idx = state.inviteCodes.findIndex(
+        (c) => String(typeof c === "string" ? c : c?.code || "").trim().toUpperCase() === code
+      );
+
+      if (idx === -1) {
+        window.alert("Invalid invite code. Check spelling or generate a fresh code in Settings.");
+        return;
+      }
+
+      state.inviteCodes.splice(idx, 1);
+      const email = state.session.pendingEmail;
+      const defaultName = state.session.pendingName || (email ? email.split("@")[0] : "Member");
+      const newId = "u_" + Date.now().toString(36);
+
+      state.members.push({
+        id: newId,
+        userId: "",
+        name: defaultName,
+        email,
+        role: "member",
+        approved: true,
+        upiId: "",
+        avatarDataUrl: "",
+        updatedAt: Date.now(),
+      });
+
+      state.session.userId = newId;
+      state.session.role = "member";
+      state.session.pendingName = defaultName;
+      state.session.stage = "username";
+      localDraft = loadUserDraft(newId, state.members);
+      saveState();
+      render();
+    } finally {
+      isSubmittingInvite = false;
+      const currentBtn = document.getElementById("submitInviteBtn");
+      if (currentBtn) {
+        currentBtn.disabled = false;
+        currentBtn.textContent = "Join Group";
+      }
+    }
   });
 
   document.getElementById("completeAccountBtn")?.addEventListener("click", () => {
