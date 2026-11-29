@@ -1,17 +1,26 @@
 {
+  "id": "/udhar-app/",
   "name": "Udhar Ledger",
   "short_name": "Udhar",
+  "description": "Smart group expense splitting and UPI settlement ledger.",
   "start_url": "/udhar-app/",
   "scope": "/udhar-app/",
   "display": "standalone",
-  "background_color": "#081328",
-  "theme_color": "#081328",
+  "orientation": "portrait",
+  "background_color": "#121212",
+  "theme_color": "#121212",
   "icons": [
     {
-      "src": "/udhar-app/favicon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
+      "src": "/udhar-app/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/udhar-app/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
     }
   ]
 }

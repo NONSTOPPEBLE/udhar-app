@@ -1413,3 +1413,9 @@ window.addEventListener("focus", () => {
 
 initCloudSync();
 render();
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/udhar-app/sw.js").catch(() => {});
+  });
+}
