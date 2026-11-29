@@ -1,0 +1,95 @@
+name: Build Signed Udhar APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "public/.well-known/assetlinks.json"
+      - "public/manifest.webmanifest"
+      - ".github/workflows/build-apk.yml"
+
+jobs:
+  build_apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Decode signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          mkdir -p android-signing
+          echo "$KEYSTORE_B64" | base64 -d > android-signing/udhar-release.keystore
+
+      - name: Install Bubblewrap CLI
+        run: npm install -g @bubblewrap/cli
+
+      - name: Build TWA APK
+        env:
+          STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          mkdir -p apk-build && cd apk-build
+          bubblewrap init --manifest=https://nonstoppeble.github.io/udhar-app/manifest.webmanifest --yes || true
+          cat << 'TWEAK' > twa-manifest.json
+          {
+            "packageId": "com.nonstoppeble.udhar",
+            "host": "nonstoppeble.github.io",
+            "name": "Udhar Ledger",
+            "launcherName": "Udhar",
+            "display": "standalone",
+            "orientation": "portrait",
+            "themeColor": "#121212",
+            "themeColorDark": "#121212",
+            "navigationColor": "#121212",
+            "navigationColorDark": "#121212",
+            "navigationDividerColor": "#283241",
+            "navigationDividerColorDark": "#283241",
+            "backgroundColor": "#121212",
+            "enableNotifications": true,
+            "startUrl": "/udhar-app/",
+            "iconUrl": "https://nonstoppeble.github.io/udhar-app/icon-512.png",
+            "maskableIconUrl": "https://nonstoppeble.github.io/udhar-app/icon-512.png",
+            "splashScreenFadeOutDuration": 300,
+            "signingKey": {
+              "path": "../android-signing/udhar-release.keystore",
+              "alias": "udhar"
+            },
+            "appVersionName": "1.0.0",
+            "appVersionCode": 1,
+            "fallbackType": "customtabs",
+            "enableSiteSettingsShortcut": true,
+            "isChromeOSOnly": false,
+            "isMetaQuest": false,
+            "fullScopeUrl": "https://nonstoppeble.github.io/udhar-app/"
+          }
+          TWEAK
+          yes | bubblewrap update --skipPwaValidation || true
+          printf "%s\n%s\n" "$STORE_PASS" "$STORE_PASS" | bubblewrap build --skipPwaValidation
+
+      - name: Package APK + SHA-256 checksum
+        run: |
+          mkdir -p apk-out
+          APK_PATH=$(find apk-build -name "*.apk" | head -n 1)
+          cp "$APK_PATH" apk-out/Udhar-signed.apk
+          sha256sum apk-out/Udhar-signed.apk > apk-out/Udhar-signed.apk.sha256
+          cat apk-out/Udhar-signed.apk.sha256
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: udhar-android-apk
+          path: apk-out/
