@@ -10,7 +10,7 @@ const SYNC_CFG_KEY = "udhar_firebase_cfg_v1";
 const ADMIN_PIN_KEY = "udhar_admin_pin_v1";
 const ADMIN_UNLOCK_KEY = "udhar_admin_unlocked_v1";
 
-const EMBEDDED_FIREBASE_CONFIG = {
+const FIREBASE_CONFIG = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || "AIzaSyDg9yDla0yrbyjGlmH4FqXR1IvTwcOF_ps",
   authDomain: "udhar-app-9c23e.firebaseapp.com",
   databaseURL: "https://udhar-app-9c23e-default-rtdb.firebaseio.com",
@@ -21,196 +21,90 @@ const EMBEDDED_FIREBASE_CONFIG = {
   measurementId: "G-QDK3PR64KJ",
 };
 
-function getItemSharesMap(item, members = state.members) {
-  const raw = item?.participants;
-  const map = {};
-  if (Array.isArray(raw)) {
-    for (const uid of raw) {
-      if (members.some((m) => m.id === uid)) {
-        map[uid] = (map[uid] || 0) + 1;
-      }
-    }
-    return map;
-  }
-  if (raw && typeof raw === "object") {
-    for (const [uid, count] of Object.entries(raw)) {
-      const n = Math.max(0, Math.floor(Number(count) || 0));
-      if (n > 0 && members.some((m) => m.id === uid)) {
-        map[uid] = n;
-      }
-    }
-  }
-  return map;
-}
+const TABS = [
+  { id: "split", label: "Split", drawerLabel: "Split Bill" },
+  { id: "dues", label: "Dues", drawerLabel: "Dues & Settlements" },
+  { id: "profile", label: "Profile", drawerLabel: "Profile & UPI" },
+  { id: "settings", label: "Settings", drawerLabel: "Settings" },
+];
 
-function makeEmptyDraft(members) {
+const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const sanitizeHandle = (raw) =>
+  String(raw || "")
+    .toLowerCase()
+    .trim()
+    .replace(/^@+/, "")
+    .replace(/[^a-z0-9._]/g, "");
+
+const defaultPasswordFromEmail = (email) => {
+  const prefix = String(email || "").trim().toLowerCase().split("@")[0] || "";
+  return prefix.replace(/[^a-z0-9._-]/g, "") || "udhar123";
+};
+
+function makeMemberRecord({ id, userId = "", name = "Member", email = "", password = "", role = "member", upiId = "", avatarDataUrl = "" }) {
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  const cleanHandle = sanitizeHandle(userId || defaultPasswordFromEmail(cleanEmail) || name);
   return {
-    title: "",
-    payerId: members[0]?.id || "u_vatsal",
-    dueDate: new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10),
-    items: [
-      {
-        id: "i_" + Date.now(),
-        name: "",
-        qty: 1,
-        price: 0,
-        showQty: false,
-        participants: Object.fromEntries(members.map((m) => [m.id, 1])),
-      },
-    ],
+    id: id || "u_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 5),
+    userId: cleanHandle,
+    name: String(name || cleanHandle || "Member").trim(),
+    email: cleanEmail,
+    password: String(password || defaultPasswordFromEmail(cleanEmail) || cleanHandle || "udhar123").trim(),
+    role,
+    approved: true,
+    upiId: String(upiId || "").trim(),
+    avatarDataUrl: String(avatarDataUrl || ""),
+    updatedAt: Date.now(),
+    lastSeen: Date.now(),
   };
 }
 
 const defaultMembers = [
-  {
-    id: "u_vatsal",
-    userId: "vatsal",
-    name: "Vatsal",
-    email: ADMIN_EMAIL,
-    role: "admin",
-    approved: true,
-    upiId: "",
-    avatarDataUrl: "",
-  },
+  makeMemberRecord({ id: "u_vatsal", userId: "vatsal", name: "Vatsal", email: ADMIN_EMAIL, role: "admin" }),
 ];
 
 const defaultState = {
-  session: {
-    loggedIn: false,
-    userId: null,
-    role: "member",
-    stage: "auth",
-    pendingEmail: "",
-    pendingName: "",
-    pendingAvatarUrl: "",
-    pendingRole: "member",
-  },
+  session: { loggedIn: false, userId: null, role: "member", pendingEmail: "", pendingName: "", pendingRole: "member" },
   activeTab: "split",
   groupCode: "hostel-circle",
   members: defaultMembers,
   debts: [],
 };
 
-let state = loadState();
-let localDraft = loadUserDraft(state.session.userId, state.members);
-let issuedOtpCode = "";
-let cloudDocRef = null;
-let syncMode = "local";
-let unsubscribeCloud = null;
-let presenceTimer = null;
-let menuOpen = false;
-let subtleAlertText = "";
-let subtleAlertTimer = null;
-const qrCache = new Map();
-
-let lastSyncError = "";
-let hasLoadedRemoteOnce = false;
-let isSubmittingInvite = false;
-
-function mergeById(localArr = [], remoteArr = [], key = "id") {
-  const map = new Map();
-  for (const item of Array.isArray(localArr) ? localArr : []) {
-    if (item && item[key] !== undefined) map.set(String(item[key]), { ...item });
-  }
-  for (const item of Array.isArray(remoteArr) ? remoteArr : []) {
-    if (!item || item[key] === undefined) continue;
-    const id = String(item[key]);
-    const prev = map.get(id);
-    if (!prev) {
-      map.set(id, { ...item });
-    } else {
-      const prevTs = Number(prev.updatedAt || prev.createdAt || 0);
-      const nextTs = Number(item.updatedAt || item.createdAt || 0);
-      map.set(id, nextTs >= prevTs ? { ...prev, ...item } : { ...item, ...prev });
-    }
-  }
-  return Array.from(map.values());
-}
-
-function mergeInviteCodes(localInv = [], remoteInv = []) {
-  const map = new Map();
-  for (const c of Array.isArray(localInv) ? localInv : []) {
-    const code = typeof c === "string" ? c : c?.code;
-    if (!code) continue;
-    map.set(code.toUpperCase(), typeof c === "string" ? { code: c.toUpperCase(), createdAt: 0 } : { ...c, code: c.code.toUpperCase() });
-  }
-  for (const c of Array.isArray(remoteInv) ? remoteInv : []) {
-    const code = typeof c === "string" ? c : c?.code;
-    if (!code) continue;
-    const upper = code.toUpperCase();
-    const prev = map.get(upper);
-    const obj = typeof c === "string" ? { code: upper, createdAt: 0 } : { ...c, code: upper };
-    if (!prev || Number(obj.createdAt || 0) >= Number(prev.createdAt || 0)) {
-      map.set(upper, obj);
-    }
-  }
-  return Array.from(map.values());
-}
-
-
-
-function round2(n) {
-  return Math.round((Number(n) || 0) * 100) / 100;
-}
-
-function defaultPasswordFromEmail(email) {
-  const clean = String(email || "").trim().toLowerCase();
-  const prefix = clean.split("@")[0] || "";
-  return prefix.replace(/[^a-z0-9._-]/g, "") || "udhar123";
-}
-
-function getMemberPassword(member) {
-  const saved = String(member?.password || "").trim();
-  if (saved) return saved;
-  return defaultPasswordFromEmail(member?.email || member?.userId || "");
-}
-
-function sanitizeHandle(raw) {
-  return String(raw || "")
-    .toLowerCase()
-    .trim()
-    .replace(/^@+/, "")
-    .replace(/[^a-z0-9._]/g, "");
+function makeEmptyDraft(members = state.members) {
+  return {
+    title: "",
+    payerId: members[0]?.id || "u_vatsal",
+    dueDate: new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10),
+    items: [{ id: "i_" + Date.now(), name: "", qty: 1, price: 0, showQty: false, participants: Object.fromEntries(members.map((m) => [m.id, 1])) }],
+  };
 }
 
 function enforceAdminEmail(members) {
   let hasAdmin = false;
-  const updated = members.map((m) => {
-    const isTarget = m.id === "u_vatsal" || (m.email || "").toLowerCase().trim() === ADMIN_EMAIL;
-    if (isTarget) {
+  const list = (members || []).map((m) => {
+    const match = m.id === "u_vatsal" || (m.email || "").toLowerCase().trim() === ADMIN_EMAIL;
+    if (match) {
       hasAdmin = true;
       return { ...m, email: ADMIN_EMAIL, role: "admin", approved: true };
     }
     return m.role === "admin" ? { ...m, role: "member" } : m;
   });
-  if (!hasAdmin) {
-    updated.unshift({
-      id: "u_vatsal",
-      userId: "vatsal",
-      name: "Vatsal",
-      email: ADMIN_EMAIL,
-      role: "admin",
-      approved: true,
-      upiId: "",
-      avatarDataUrl: "",
-    });
-  }
-  return updated;
+  if (!hasAdmin) list.unshift(makeMemberRecord({ id: "u_vatsal", userId: "vatsal", name: "Vatsal", email: ADMIN_EMAIL, role: "admin" }));
+  return list;
 }
 
 function loadState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return structuredClone(defaultState);
-    const parsed = JSON.parse(raw);
+    const p = JSON.parse(raw);
     return {
       ...structuredClone(defaultState),
-      ...parsed,
-      session: { ...structuredClone(defaultState.session), ...(parsed.session || {}) },
-      members: enforceAdminEmail(
-        Array.isArray(parsed.members) && parsed.members.length ? parsed.members : structuredClone(defaultMembers)
-      ),
-      debts: Array.isArray(parsed.debts) ? parsed.debts : [],
+      ...p,
+      session: { ...structuredClone(defaultState.session), ...(p.session || {}) },
+      members: enforceAdminEmail(Array.isArray(p.members) && p.members.length ? p.members : structuredClone(defaultMembers)),
+      debts: Array.isArray(p.debts) ? p.debts : [],
     };
   } catch {
     return structuredClone(defaultState);
@@ -220,64 +114,180 @@ function loadState() {
 function loadUserDraft(uid, members) {
   try {
     const raw = localStorage.getItem(DRAFT_PREFIX + (uid || "guest"));
-    if (!raw) return makeEmptyDraft(members);
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed.items) || !parsed.items.length) return makeEmptyDraft(members);
-    return parsed;
+    const p = raw ? JSON.parse(raw) : null;
+    return Array.isArray(p?.items) && p.items.length ? p : makeEmptyDraft(members);
   } catch {
     return makeEmptyDraft(members);
   }
 }
 
-function saveUserDraft() {
-  localStorage.setItem(DRAFT_PREFIX + (state.session.userId || "guest"), JSON.stringify(localDraft));
-}
+let state = loadState();
+let localDraft = loadUserDraft(state.session.userId, state.members);
+let cloudDocRef = null;
+let syncMode = "local";
+let lastSyncError = "";
+let hasLoadedRemoteOnce = false;
+let unsubscribeCloud = null;
+let menuOpen = false;
+let isUploadingPfp = false;
+let subtleAlertText = "";
+let subtleAlertTimer = null;
+const qrCache = new Map();
 
-function saveLocalOnly() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-}
+const saveLocalOnly = () => localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+const saveUserDraft = () => localStorage.setItem(DRAFT_PREFIX + (state.session.userId || "guest"), JSON.stringify(localDraft));
 
 function saveState() {
   saveLocalOnly();
   if (cloudDocRef && syncMode === "cloud") {
-    const payload = {
-      groupCode: state.groupCode || "hostel-circle",
-      members: state.members,
-      debts: state.debts,
-      updatedAt: Date.now(),
-    };
-    setDoc(cloudDocRef, payload, { merge: true })
+    setDoc(
+      cloudDocRef,
+      {
+        groupCode: state.groupCode || "hostel-circle",
+        members: state.members,
+        debts: state.debts,
+        updatedAt: Date.now(),
+      },
+      { merge: true }
+    )
       .then(() => {
         lastSyncError = "";
       })
       .catch((err) => {
         lastSyncError = err?.code || err?.message || "Firestore write failed";
-        console.warn("Udhar Firestore sync error:", err);
       });
   }
 }
 
-function normalizeUserId(raw) {
-  return sanitizeHandle(raw);
+function notify(msg = "") {
+  if (!msg) return;
+  subtleAlertText = msg;
+  if (subtleAlertTimer) clearTimeout(subtleAlertTimer);
+  subtleAlertTimer = setTimeout(() => {
+    subtleAlertText = "";
+    render();
+  }, 4500);
 }
 
-function isUserIdTaken(candidate, excludeId = "") {
-  const clean = normalizeUserId(candidate);
-  if (!clean) return true;
-  return state.members.some((m) => m.id !== excludeId && normalizeUserId(m.userId) === clean);
+function persistAndSync(msg = "") {
+  saveState();
+  notify(msg);
+  render();
 }
 
-function getAdminPin() {
-  return localStorage.getItem(ADMIN_PIN_KEY) || "1234";
+function mergeById(localArr = [], remoteArr = []) {
+  const map = new Map();
+  for (const item of localArr || []) {
+    if (item?.id) map.set(String(item.id), { ...item });
+  }
+  for (const item of remoteArr || []) {
+    if (!item?.id) continue;
+    const id = String(item.id);
+    const prev = map.get(id);
+    if (!prev) {
+      map.set(id, { ...item });
+    } else {
+      const pTs = Number(prev.updatedAt || 0);
+      const nTs = Number(item.updatedAt || 0);
+      map.set(id, pTs > nTs ? { ...item, ...prev } : { ...prev, ...item });
+    }
+  }
+  return Array.from(map.values());
 }
 
-function setAdminPin(nextPin) {
-  localStorage.setItem(ADMIN_PIN_KEY, String(nextPin).trim());
+function getFirebaseConfig() {
+  try {
+    const raw = localStorage.getItem(SYNC_CFG_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed?.apiKey && parsed?.projectId) return { ...FIREBASE_CONFIG, ...parsed };
+    }
+  } catch {}
+  return FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.projectId ? FIREBASE_CONFIG : null;
 }
 
-function isAdminUnlocked() {
-  return sessionStorage.getItem(ADMIN_UNLOCK_KEY) === "1";
+function initCloudSync() {
+  if (unsubscribeCloud) {
+    unsubscribeCloud();
+    unsubscribeCloud = null;
+  }
+  hasLoadedRemoteOnce = false;
+  lastSyncError = "";
+
+  const cfg = getFirebaseConfig();
+  if (!cfg) {
+    cloudDocRef = null;
+    syncMode = "local";
+    return;
+  }
+
+  try {
+    const app = initializeApp(cfg, "udhar-core");
+    const db = getFirestore(app);
+    state.groupCode = (state.groupCode || "hostel-circle").trim().toLowerCase().replace(/[^a-z0-9-_]/g, "-") || "hostel-circle";
+    cloudDocRef = doc(db, "udhar_groups", state.groupCode);
+    syncMode = "cloud";
+
+    unsubscribeCloud = onSnapshot(
+      cloudDocRef,
+      (snap) => {
+        if (isUploadingPfp) return;
+        lastSyncError = "";
+        if (!snap.exists()) {
+          if (!hasLoadedRemoteOnce) {
+            hasLoadedRemoteOnce = true;
+            saveState();
+          }
+          return;
+        }
+        const remote = snap.data() || {};
+        hasLoadedRemoteOnce = true;
+        const mergedMembers = enforceAdminEmail(mergeById(state.members, remote.members));
+        const mergedDebts = mergeById(state.debts, remote.debts);
+        const changed =
+          JSON.stringify(mergedMembers) !== JSON.stringify(state.members) ||
+          JSON.stringify(mergedDebts) !== JSON.stringify(state.debts);
+
+        state.groupCode = remote.groupCode || state.groupCode;
+        state.members = mergedMembers.length ? mergedMembers : state.members;
+        state.debts = mergedDebts;
+        saveLocalOnly();
+        if (changed) render();
+      },
+      (err) => {
+        lastSyncError = err?.code || err?.message || "Sync blocked";
+        syncMode = "local";
+        render();
+      }
+    );
+  } catch (err) {
+    lastSyncError = err?.message || "Cloud init failed";
+    syncMode = "local";
+  }
 }
+
+async function refreshFromCloudOnce() {
+  if (!cloudDocRef || syncMode !== "cloud") return;
+  try {
+    const snap = await getDoc(cloudDocRef);
+    if (!snap.exists()) return;
+    const remote = snap.data() || {};
+    state.groupCode = remote.groupCode || state.groupCode;
+    if (Array.isArray(remote.members) && remote.members.length) {
+      state.members = enforceAdminEmail(mergeById(state.members, remote.members));
+    }
+    if (Array.isArray(remote.debts)) {
+      state.debts = mergeById(state.debts, remote.debts);
+    }
+    saveLocalOnly();
+  } catch (err) {
+    lastSyncError = err?.code || err?.message || "Cloud read error";
+  }
+}
+
+const getAdminPin = () => localStorage.getItem(ADMIN_PIN_KEY) || "1234";
+const setAdminPin = (p) => localStorage.setItem(ADMIN_PIN_KEY, String(p).trim());
+const isAdminUnlocked = () => sessionStorage.getItem(ADMIN_UNLOCK_KEY) === "1";
 
 function verifyAdminPin(promptText = "Enter 4-digit Admin PIN:") {
   if (isAdminUnlocked()) return true;
@@ -291,149 +301,16 @@ function verifyAdminPin(promptText = "Enter 4-digit Admin PIN:") {
   return false;
 }
 
-function generateSixDigitOtp() {
-  return String(Math.floor(100000 + Math.random() * 900000));
-}
+const getMember = (id) => state.members.find((m) => m.id === id) || state.members[0];
+const getMemberName = (id) => getMember(id)?.name || "Member";
+const getMemberUpi = (id) => (getMember(id)?.upiId || "").trim();
 
-function generateInviteCode() {
-  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  let code = "";
-  for (let i = 0; i < 6; i++) {
-    code += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return code;
-}
-
-function getSavedFirebaseConfig() {
-  try {
-    const raw = localStorage.getItem(SYNC_CFG_KEY);
-    if (raw) {
-      const custom = JSON.parse(raw);
-      if (custom?.apiKey && custom?.projectId) {
-        return { ...EMBEDDED_FIREBASE_CONFIG, ...custom };
-      }
-    }
-  } catch {}
-  return EMBEDDED_FIREBASE_CONFIG?.apiKey && EMBEDDED_FIREBASE_CONFIG?.projectId ? EMBEDDED_FIREBASE_CONFIG : null;
-}
-
-function initCloudSync() {
-  if (unsubscribeCloud) {
-    unsubscribeCloud();
-    unsubscribeCloud = null;
-  }
-  hasLoadedRemoteOnce = false;
-  lastSyncError = "";
-
-  const cfg = getSavedFirebaseConfig();
-  if (!cfg?.apiKey || !cfg?.projectId) {
-    cloudDocRef = null;
-    syncMode = "local";
-    return;
-  }
-
-  try {
-    const app = initializeApp(cfg, "udhar-core");
-    const db = getFirestore(app);
-    const code =
-      (state.groupCode || "hostel-circle")
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9-_]/g, "-") || "hostel-circle";
-    state.groupCode = code;
-    cloudDocRef = doc(db, "udhar_groups", code);
-    syncMode = "cloud";
-
-    unsubscribeCloud = onSnapshot(
-      cloudDocRef,
-      (snap) => {
-        lastSyncError = "";
-        if (!snap.exists()) {
-          if (!hasLoadedRemoteOnce) {
-            hasLoadedRemoteOnce = true;
-            saveState();
-          }
-          return;
-        }
-        const remote = snap.data() || {};
-        hasLoadedRemoteOnce = true;
-
-        const mergedMembers = enforceAdminEmail(mergeById(state.members, remote.members, "id"));
-        const mergedDebts = mergeById(state.debts, remote.debts, "id");
-        const mergedInvites = mergeInviteCodes(state.inviteCodes, remote.inviteCodes);
-
-        const changed =
-          JSON.stringify(mergedMembers) !== JSON.stringify(state.members) ||
-          JSON.stringify(mergedDebts) !== JSON.stringify(state.debts) ||
-          JSON.stringify(mergedInvites) !== JSON.stringify(state.inviteCodes);
-
-        state.groupCode = remote.groupCode || state.groupCode;
-        state.members = mergedMembers.length ? mergedMembers : state.members;
-        state.debts = mergedDebts;
-        state.inviteCodes = mergedInvites;
-        saveLocalOnly();
-
-        if (changed) {
-          render();
-        }
-      },
-      (err) => {
-        lastSyncError = err?.code || err?.message || "Sync blocked";
-        syncMode = "local";
-        render();
-      }
-    );
-  } catch (err) {
-    lastSyncError = err?.message || "Failed to initialize Firestore";
-    cloudDocRef = null;
-    syncMode = "local";
-  }
-}
-
-function touchPresence() {
-  if (!state.session.loggedIn || !state.session.userId) return;
-  const now = Date.now();
-  state.members = state.members.map((m) => (m.id === state.session.userId ? { ...m, lastSeen: now } : m));
-  saveState();
-}
-
-function presenceText(member) {
-  if (!member?.lastSeen) return "Offline";
-  const sec = Math.floor((Date.now() - Number(member.lastSeen)) / 1000);
-  if (sec < 45) return "Online";
-  if (sec < 3600) return Math.max(1, Math.floor(sec / 60)) + "m ago";
-  if (sec < 86400) return Math.floor(sec / 3600) + "h ago";
-  return Math.floor(sec / 86400) + "d ago";
-}
-
-function getMember(id) {
-  return state.members.find((m) => m.id === id) || state.members[0];
-}
-
-function getMemberName(id) {
-  return getMember(id)?.name || "Member";
-}
-
-function getMemberUpi(id) {
-  return (getMember(id)?.upiId || "").trim();
-}
-
-/**
- * Resolves profile picture (pfp) depending on available profile data:
- * 1) Uploaded/saved custom pfp (`avatarDataUrl`)
- * 2) External/provider pfp URL (`avatarUrl` or `photoURL`)
- * 3) Fallback initial badge
- */
-function resolveAvatarSource(member) {
-  const custom = (member?.avatarDataUrl || "").trim();
-  if (custom) return custom;
-  const external = (member?.avatarUrl || member?.photoURL || "").trim();
-  if (external) return external;
-  return "";
+function resolveAvatarSrc(member) {
+  return (member?.avatarDataUrl || member?.avatarUrl || member?.photoURL || "").trim();
 }
 
 function renderAvatar(member) {
-  const src = resolveAvatarSource(member);
+  const src = resolveAvatarSrc(member);
   if (src) {
     return `<img class="avatar" src="${src}" alt="${member?.name || "User"}" referrerpolicy="no-referrer" />`;
   }
@@ -441,32 +318,44 @@ function renderAvatar(member) {
   return `<span class="avatar">${initial}</span>`;
 }
 
-function buildUpiLink(debt) {
-  const pa = getMemberUpi(debt.payerId);
-  if (!pa) return "";
-  const pn = encodeURIComponent(getMemberName(debt.payerId));
-  const tn = encodeURIComponent("Udhar: " + (debt.title || "Bill"));
-  const am = Number(debt.amount || 0).toFixed(2);
-  return "upi://pay?pa=" + encodeURIComponent(pa) + "&pn=" + pn + "&am=" + am + "&cu=INR&tn=" + tn;
+function compressAvatarFile(file, maxSize = 180) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        const scale = Math.min(maxSize / img.width, maxSize / img.height, 1);
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL("image/jpeg", 0.72));
+      };
+      img.onerror = reject;
+      img.src = String(reader.result || "");
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
 }
 
-async function hydrateQrs() {
-  for (const d of state.debts) {
-    if (d.status === "settled" || d.fixedQrDataUrl) continue;
-    const uri = buildUpiLink(d);
-    if (!uri) continue;
-    const el = document.querySelector('[data-qr-img="' + d.id + '"]');
-    if (!el) continue;
-    if (qrCache.has(uri)) {
-      el.src = qrCache.get(uri);
-      continue;
+function getItemSharesMap(item, members = state.members) {
+  const raw = item?.participants;
+  const map = {};
+  if (Array.isArray(raw)) {
+    for (const uid of raw) {
+      if (members.some((m) => m.id === uid)) map[uid] = (map[uid] || 0) + 1;
     }
-    try {
-      const url = await QRCode.toDataURL(uri, { width: 200, margin: 1 });
-      qrCache.set(uri, url);
-      el.src = url;
-    } catch {}
+    return map;
   }
+  if (raw && typeof raw === "object") {
+    for (const [uid, count] of Object.entries(raw)) {
+      const n = Math.max(0, Math.floor(Number(count) || 0));
+      if (n > 0 && members.some((m) => m.id === uid)) map[uid] = n;
+    }
+  }
+  return map;
 }
 
 function computeShares(items) {
@@ -479,24 +368,20 @@ function computeShares(items) {
   for (const item of items) {
     const lineTotal = round2((Number(item.qty) || 1) * (Number(item.price) || 0));
     const sharesMap = getItemSharesMap(item, state.members);
-    const totalPortions = Object.values(sharesMap).reduce((sum, c) => sum + c, 0);
+    const totalPortions = Object.values(sharesMap).reduce((s, c) => s + c, 0);
     if (lineTotal <= 0 || totalPortions <= 0) continue;
 
     const unitCost = lineTotal / totalPortions;
     const label = (item.name || "").trim() || "Item";
-    let allocated = 0;
     const entries = Object.entries(sharesMap);
+    let allocated = 0;
 
     entries.forEach(([uid, count], idx) => {
       if (!(uid in totals)) return;
-      const share =
-        idx === entries.length - 1
-          ? round2(lineTotal - allocated)
-          : round2(unitCost * count);
+      const share = idx === entries.length - 1 ? round2(lineTotal - allocated) : round2(unitCost * count);
       allocated = round2(allocated + share);
       totals[uid] = round2(totals[uid] + share);
-      const multTag = count > 1 ? ` ${count}x` : "";
-      breakdowns[uid].push(`${label}${multTag} (\u20B9${share})`);
+      breakdowns[uid].push(`${label}${count > 1 ? ` ${count}x` : ""} (\u20B9${share})`);
     });
   }
   return { totals, breakdowns };
@@ -512,36 +397,37 @@ function computeUserInsights(userId) {
     const amt = Number(d.amount) || 0;
     if (d.payerId === userId) {
       paidWholeTotal = round2(paidWholeTotal + amt);
-      if (d.status === "settled") {
-        receivedFromOthers = round2(receivedFromOthers + amt);
-      } else {
-        awaitingFromOthers = round2(awaitingFromOthers + amt);
-      }
+      if (d.status === "settled") receivedFromOthers = round2(receivedFromOthers + amt);
+      else awaitingFromOthers = round2(awaitingFromOthers + amt);
     }
     if (d.debtorId === userId && d.payerId !== userId && d.status !== "settled") {
       currentDebt = round2(currentDebt + amt);
     }
   }
-
-  return {
-    paidWholeTotal,
-    receivedFromOthers,
-    awaitingFromOthers,
-    currentDebt,
-  };
+  return { paidWholeTotal, receivedFromOthers, awaitingFromOthers, currentDebt };
 }
 
-function triggerSubtleSplitNotice(message) {
-  subtleAlertText = message;
-  if (subtleAlertTimer) clearTimeout(subtleAlertTimer);
-  subtleAlertTimer = setTimeout(() => {
-    subtleAlertText = "";
-    render();
-  }, 5000);
+function buildUpiLink(debt) {
+  const pa = getMemberUpi(debt.payerId);
+  if (!pa) return "";
+  return `upi://pay?pa=${encodeURIComponent(pa)}&pn=${encodeURIComponent(getMemberName(debt.payerId))}&am=${Number(debt.amount || 0).toFixed(2)}&cu=INR&tn=${encodeURIComponent("Udhar: " + (debt.title || "Bill"))}`;
+}
 
-  if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
+async function hydrateQrs() {
+  for (const d of state.debts) {
+    if (d.status === "settled" || d.fixedQrDataUrl) continue;
+    const uri = buildUpiLink(d);
+    if (!uri) continue;
+    const el = document.querySelector(`[data-qr-img="${d.id}"]`);
+    if (!el) continue;
+    if (qrCache.has(uri)) {
+      el.src = qrCache.get(uri);
+      continue;
+    }
     try {
-      new Notification("Udhar", { body: message, silent: true });
+      const url = await QRCode.toDataURL(uri, { width: 200, margin: 1 });
+      qrCache.set(uri, url);
+      el.src = url;
     } catch {}
   }
 }
@@ -567,6 +453,7 @@ function createDebts() {
       createdAt,
       status: "pending",
       fixedQrDataUrl: "",
+      updatedAt: Date.now(),
     });
     created++;
   }
@@ -576,57 +463,13 @@ function createDebts() {
     return;
   }
 
-  triggerSubtleSplitNotice(
-    "Split created: " + ((title || "").trim() || "Shared Bill") + " (" + created + " share" + (created > 1 ? "s" : "") + ")"
-  );
   localDraft = makeEmptyDraft(state.members);
   saveUserDraft();
   state.activeTab = "dues";
-  saveState();
-  render();
+  persistAndSync(`Split created: ${created} share${created > 1 ? "s" : ""}`);
 }
 
-function requestCashPayment(debtId) {
-  const d = state.debts.find((x) => x.id === debtId);
-  if (!d) return;
-  d.status = "cash_requested";
-  persistAndSync("Marked as cash payment requested");
-}
-
-function settleDebt(debtId) {
-  const d = state.debts.find((x) => x.id === debtId);
-  if (!d) return;
-  d.status = "settled";
-  persistAndSync("Settled \u20B9" + d.amount);
-}
-
-function deleteDebt(debtId) {
-  state.debts = state.debts.filter((x) => x.id !== debtId);
-  persistAndSync("Deleted entry");
-}
-
-function compressImage(file, maxSize = 260) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement("canvas");
-        const scale = Math.min(maxSize / img.width, maxSize / img.height, 1);
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL("image/jpeg", 0.78));
-      };
-      img.onerror = reject;
-      img.src = reader.result;
-    };
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-}
-
-function renderAuthContactBlock() {
+function renderContactFooter() {
   return `
     <div class="auth-contact-block">
       <div class="dev-credit">Developed by Vatsal Gavit</div>
@@ -634,7 +477,6 @@ function renderAuthContactBlock() {
         <a href="https://github.com/NONSTOPPEBLE" target="_blank" rel="noopener">GitHub</a>
         <a href="https://www.linkedin.com/in/vatsal-gavit-787608274" target="_blank" rel="noopener">LinkedIn</a>
         <a href="https://www.instagram.com/vatsal.gavitt/" target="_blank" rel="noopener">Instagram</a>
-        <a href="mailto:support@udhar.app">Email Support</a>
       </div>
     </div>
   `;
@@ -643,166 +485,52 @@ function renderAuthContactBlock() {
 function renderAuthScreen() {
   const s = state.session;
   const isAdminTab = s.pendingRole === "admin";
+  const syncNote = lastSyncError ? `<div style="margin-top:6px; color:#f9a8d4; font-size:0.78rem;">Sync: ${lastSyncError}</div>` : "";
 
   return `
     <div class="auth-flow">
-      <div class="auth-panel">
-        <div class="auth-title">Udhar</div>
-        <div class="auth-subtitle">Sign in or create your account with email, username &amp; password.${lastSyncError ? '<div style="margin-top:6px; color:#f9a8d4; font-size:0.78rem;">Sync status: ' + lastSyncError + '</div>' : ''}</div>
+      <div class="auth-title">Udhar</div>
+      <div class="auth-subtitle">Sign in or create your account with email, username &amp; password.${syncNote}</div>
 
-        <div class="mode-bar">
-          <button type="button" class="mode-btn ${!isAdminTab ? "active" : ""}" data-role-mode="member">Member Sign In / Join</button>
-          <button type="button" class="mode-btn ${isAdminTab ? "active" : ""}" data-role-mode="admin">Admin Sign In</button>
-        </div>
-
-        ${
-          !isAdminTab
-            ? `
-              <div class="field-group">
-                <label for="authEmailInput">Email Address</label>
-                <input id="authEmailInput" type="email" value="${s.pendingEmail || ""}" placeholder="vatsalpro28@gmail.com" autocomplete="email" />
-              </div>
-
-              <div class="field-group">
-                <label for="authHandleInput">Username (@userId)</label>
-                <input id="authHandleInput" type="text" value="${s.pendingName || ""}" placeholder="e.g. vatsalpro28" style="text-transform:lowercase;" autocomplete="username" />
-              </div>
-
-              <div class="field-group">
-                <label for="authPasswordInput">Password</label>
-                <input id="authPasswordInput" type="password" placeholder="Default: email before @ (e.g. vatsalpro28)" autocomplete="current-password" />
-              </div>
-
-              <button type="button" class="btn btn-primary" id="memberLoginBtn">Continue to Udhar</button>
-              <div class="otp-note">
-                Default password is your email ID before <b>@</b> (for example, <code>vatsalpro28@gmail.com</code> → <code>vatsalpro28</code>).
-              </div>
-            `
-            : `
-              <div class="field-group">
-                <label for="adminEmailInput">Admin Email</label>
-                <input id="adminEmailInput" type="email" value="${s.pendingEmail || ADMIN_EMAIL}" placeholder="${ADMIN_EMAIL}" />
-              </div>
-
-              <div class="field-group">
-                <label for="adminPinInput">4-Digit Admin PIN</label>
-                <input id="adminPinInput" type="password" inputmode="numeric" maxlength="4" placeholder="1234" />
-              </div>
-
-              <button type="button" class="btn btn-primary" id="adminSignInBtn">Sign In as Admin</button>
-            `
-        }
-
-        ${renderAuthContactBlock()}
+      <div class="mode-bar">
+        <button type="button" class="mode-btn ${!isAdminTab ? "active" : ""}" data-role-mode="member">Member Sign In / Join</button>
+        <button type="button" class="mode-btn ${isAdminTab ? "active" : ""}" data-role-mode="admin">Admin Sign In</button>
       </div>
+
+      ${
+        !isAdminTab
+          ? `
+            <div class="field-group">
+              <label for="authEmailInput">Email Address</label>
+              <input id="authEmailInput" type="email" value="${s.pendingEmail || ""}" placeholder="vatsalpro28@gmail.com" autocomplete="email" />
+            </div>
+            <div class="field-group">
+              <label for="authHandleInput">Username (@userId)</label>
+              <input id="authHandleInput" type="text" value="${s.pendingName || ""}" placeholder="e.g. vatsalpro28" style="text-transform:lowercase;" autocomplete="username" />
+            </div>
+            <div class="field-group">
+              <label for="authPasswordInput">Password</label>
+              <input id="authPasswordInput" type="password" placeholder="Default: email before @ (e.g. vatsalpro28)" autocomplete="current-password" />
+            </div>
+            <button type="button" class="btn btn-primary" id="memberLoginBtn">Continue to Udhar</button>
+            <div class="otp-note">Default password is your email ID before <b>@</b> (e.g. <code>vatsalpro28@gmail.com</code> → <code>vatsalpro28</code>).</div>
+          `
+          : `
+            <div class="field-group">
+              <label for="adminEmailInput">Admin Email</label>
+              <input id="adminEmailInput" type="email" value="${s.pendingEmail || ADMIN_EMAIL}" />
+            </div>
+            <div class="field-group">
+              <label for="adminPinInput">4-Digit Admin PIN</label>
+              <input id="adminPinInput" type="password" inputmode="numeric" maxlength="4" placeholder="1234" />
+            </div>
+            <button type="button" class="btn btn-primary" id="adminSignInBtn">Sign In as Admin</button>
+          `
+      }
+
+      ${renderContactFooter()}
     </div>
   `;
-}
-
-function render() {
-  const root = document.getElementById("app");
-  if (!state.session.loggedIn) {
-    if (!state.session.stage || state.session.stage === "logout") state.session.stage = "auth";
-    root.innerHTML = renderAuthScreen();
-    bindAuthEvents();
-    return;
-  }
-
-  const activeUser = state.members.find((m) => m.id === state.session.userId);
-  if (!activeUser) {
-    state.session = { ...defaultState.session, stage: "auth" };
-    menuOpen = false;
-    saveLocalOnly();
-    root.innerHTML = renderAuthScreen();
-    bindAuthEvents();
-    return;
-  }
-
-  const isAdmin = activeUser.role === "admin" && isAdminUnlocked();
-  const visibleDebts = isAdmin
-    ? state.debts
-    : state.debts.filter((d) => d.debtorId === activeUser.id || d.payerId === activeUser.id);
-  const openDebts = visibleDebts.filter((d) => d.status !== "settled");
-  const myOwe = openDebts.filter((d) => d.debtorId === activeUser.id).reduce((sum, d) => sum + d.amount, 0);
-  const owedToMe = openDebts.filter((d) => d.payerId === activeUser.id).reduce((sum, d) => sum + d.amount, 0);
-
-  root.innerHTML = `
-    <header class="app-header">
-      <div class="app-header-inner">
-        <div class="brand-mark" id="homeBrandBtn">
-          <span class="brand-glyph">U</span>
-          <div>
-            <div class="brand-name">Udhar</div>
-            <div class="brand-meta">@${activeUser.userId}</div>
-          </div>
-        </div>
-
-        <nav class="desktop-nav">
-          <button type="button" class="nav-link ${state.activeTab === "split" ? "active" : ""}" data-nav="split">Split</button>
-          <button type="button" class="nav-link ${state.activeTab === "dues" ? "active" : ""}" data-nav="dues">Dues (${openDebts.length})</button>
-          <button type="button" class="nav-link ${state.activeTab === "profile" ? "active" : ""}" data-nav="profile">Profile</button>
-          <button type="button" class="nav-link ${state.activeTab === "settings" ? "active" : ""}" data-nav="settings">Settings</button>
-        </nav>
-
-        <div class="header-controls">
-          <button type="button" class="btn btn-ghost btn-sm" id="headerLogoutBtn">Log Out</button>
-          <button type="button" class="hamburger-btn" id="hamburgerBtn" aria-label="Toggle navigation menu" aria-expanded="${menuOpen}">
-            ${menuOpen ? "\u2715" : "\u2630"}
-          </button>
-        </div>
-      </div>
-    </header>
-
-    <div class="drawer-backdrop ${menuOpen ? "open" : ""}" id="drawerBackdrop"></div>
-    <aside class="nav-drawer ${menuOpen ? "open" : ""}" id="navDrawer" aria-label="Menu">
-      <div class="drawer-head">
-        <div class="profile-row" style="border:none; padding:0; margin:0; gap:10px;">
-          ${renderAvatar(activeUser)}
-          <div>
-            <div style="font-weight:700;">${activeUser.name}</div>
-            <div style="font-size:0.78rem; color:var(--text-muted);">@${activeUser.userId}</div>
-          </div>
-        </div>
-        <button type="button" class="hamburger-btn" id="closeDrawerBtn" aria-label="Close menu">\u2715</button>
-      </div>
-      <button type="button" class="drawer-link ${state.activeTab === "split" ? "active" : ""}" data-nav="split"><span>Split Bill</span><span>\u2192</span></button>
-      <button type="button" class="drawer-link ${state.activeTab === "dues" ? "active" : ""}" data-nav="dues"><span>Dues & Settlements</span><span>${openDebts.length}</span></button>
-      <button type="button" class="drawer-link ${state.activeTab === "profile" ? "active" : ""}" data-nav="profile"><span>Profile & UPI</span><span>\u2192</span></button>
-      <button type="button" class="drawer-link ${state.activeTab === "settings" ? "active" : ""}" data-nav="settings"><span>Settings</span><span>\u2192</span></button>
-      <div style="margin-top:auto; padding-top:14px; border-top:1px solid var(--border);">
-        <button type="button" class="btn btn-ghost" style="width:100%; justify-content:flex-start;" id="signOutBtn">Log Out</button>
-      </div>
-    </aside>
-
-    <main class="flow-wrap">
-      ${subtleAlertText ? '<div class="subtle-notice"><span>' + subtleAlertText + '</span><button type="button" class="btn btn-ghost btn-sm" id="dismissNoticeBtn">\u2715</button></div>' : ""}
-
-      <div class="summary-strip">
-        <div class="stat-item">
-          <div class="stat-label">You Owe</div>
-          <div class="stat-value owe">\u20B9${round2(myOwe)}</div>
-        </div>
-        <div class="stat-item" style="text-align:right;">
-          <div class="stat-label">Owed to You</div>
-          <div class="stat-value get">\u20B9${round2(owedToMe)}</div>
-        </div>
-      </div>
-
-      ${state.activeTab === "split" ? renderSplitTab() : ""}
-      ${state.activeTab === "dues" ? renderDuesTab(activeUser.id, isAdmin) : ""}
-      ${state.activeTab === "profile" ? renderProfileTab(activeUser) : ""}
-      ${state.activeTab === "settings" ? renderSettingsTab(activeUser, isAdmin) : ""}
-    </main>
-  `;
-
-  bindMainEvents(activeUser, isAdmin);
-  hydrateQrs();
-  if (!presenceTimer) {
-    touchPresence();
-    presenceTimer = setInterval(() => {
-      if (document.visibilityState === "visible" && state.session.loggedIn) touchPresence();
-    }, 20000);
-  }
 }
 
 function renderSplitTab() {
@@ -810,11 +538,7 @@ function renderSplitTab() {
     localDraft.payerId = state.session.userId || state.members[0].id;
   }
   const { totals } = computeShares(localDraft.items);
-  const grandTotal = localDraft.items.reduce(
-    (sum, it) => sum + round2((Number(it.qty) || 1) * (Number(it.price) || 0)),
-    0
-  );
-
+  const grandTotal = localDraft.items.reduce((sum, it) => sum + round2((Number(it.qty) || 1) * (Number(it.price) || 0)), 0);
   const presets = ["Chai & Snacks", "Dinner", "Travel", "Groceries"];
   const segColors = ["#ec4899", "#10b981", "#38bdf8", "#f59e0b", "#a78bfa", "#fb7185"];
 
@@ -824,11 +548,9 @@ function renderSplitTab() {
         <h2>Quick Split</h2>
         <span style="color:var(--text-primary); font-weight:700;">\u20B9${round2(grandTotal)}</span>
       </div>
-
       <div class="preset-row">
-        ${presets.map((p) => '<button type="button" class="preset-pill ' + (localDraft.title === p ? "active" : "") + '" data-preset-title="' + p + '">' + p + "</button>").join("")}
+        ${presets.map((p) => `<button type="button" class="preset-pill ${localDraft.title === p ? "active" : ""}" data-preset-title="${p}">${p}</button>`).join("")}
       </div>
-
       <div class="grid-2" style="margin-bottom:8px;">
         <div class="field-group">
           <label for="billTitle">Bill Title</label>
@@ -837,25 +559,21 @@ function renderSplitTab() {
         <div class="field-group">
           <label for="billPayer">Paid By</label>
           <select id="billPayer">
-            ${state.members.map((m) => '<option value="' + m.id + '" ' + (m.id === localDraft.payerId ? "selected" : "") + '>' + m.name + "</option>").join("")}
+            ${state.members.map((m) => `<option value="${m.id}" ${m.id === localDraft.payerId ? "selected" : ""}>${m.name}</option>`).join("")}
           </select>
         </div>
       </div>
-
       <div class="field-group" style="max-width:210px;">
         <label for="billDue">Due Date</label>
         <input id="billDue" type="date" value="${localDraft.dueDate || ""}" />
       </div>
-
       ${localDraft.items
         .map((item, idx) => {
           const lineTotal = round2((Number(item.qty) || 1) * (Number(item.price) || 0));
           const sharesMap = getItemSharesMap(item, state.members);
           const totalPortions = Object.values(sharesMap).reduce((s, c) => s + c, 0);
           const perPortion = totalPortions > 0 ? round2(lineTotal / totalPortions) : 0;
-          const allPicked =
-            state.members.length > 0 &&
-            state.members.every((m) => (sharesMap[m.id] || 0) === 1);
+          const allPicked = state.members.length > 0 && state.members.every((m) => (sharesMap[m.id] || 0) === 1);
           const showQty = Boolean(item.showQty) || Number(item.qty) > 1;
 
           return `
@@ -865,22 +583,12 @@ function renderSplitTab() {
                   <label>Item #${idx + 1}</label>
                   <input type="text" data-item-name="${idx}" value="${item.name || ""}" placeholder="e.g. Samosa, Cab" />
                 </div>
-                ${
-                  showQty
-                    ? `
-                      <div class="field-group" style="margin-bottom:6px;">
-                        <label>Qty</label>
-                        <input type="number" min="1" data-item-qty="${idx}" value="${item.qty}" />
-                      </div>
-                    `
-                    : ""
-                }
+                ${showQty ? `<div class="field-group" style="margin-bottom:6px;"><label>Qty</label><input type="number" min="1" data-item-qty="${idx}" value="${item.qty}" /></div>` : ""}
                 <div class="field-group" style="margin-bottom:6px;">
                   <label>${showQty ? "Rate (\u20B9)" : "Amount (\u20B9)"}</label>
                   <input type="number" min="0" step="1" data-item-price="${idx}" value="${item.price}" />
                 </div>
               </div>
-
               <div class="chips" style="margin:6px 0;">
                 <button type="button" class="chip ${allPicked ? "selected" : ""}" data-toggle-all="${idx}">Everyone 1x</button>
                 ${state.members
@@ -891,80 +599,52 @@ function renderSplitTab() {
                   })
                   .join("")}
               </div>
-
               <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.82rem; color:var(--text-secondary);">
                 <span><b>\u20B9${lineTotal}</b> total · <b>\u20B9${perPortion}</b>/portion (${totalPortions}x) · <span style="color:var(--text-muted);">tap again for 2x</span></span>
                 <div style="display:flex; gap:6px;">
-                  ${totalPortions > 0 ? '<button type="button" class="btn btn-ghost btn-sm" data-reset-p="' + idx + '">Reset</button>' : ""}
-                  ${!showQty ? '<button type="button" class="btn btn-ghost btn-sm" data-enable-qty="' + idx + '">\u00D7 Qty</button>' : ""}
-                  ${localDraft.items.length > 1 ? '<button type="button" class="btn btn-ghost btn-sm" data-rm-item="' + idx + '">Remove</button>' : ""}
+                  ${totalPortions > 0 ? `<button type="button" class="btn btn-ghost btn-sm" data-reset-p="${idx}">Reset</button>` : ""}
+                  ${!showQty ? `<button type="button" class="btn btn-ghost btn-sm" data-enable-qty="${idx}">× Qty</button>` : ""}
+                  ${localDraft.items.length > 1 ? `<button type="button" class="btn btn-ghost btn-sm" data-rm-item="${idx}">Remove</button>` : ""}
                 </div>
               </div>
             </div>
           `;
         })
         .join("")}
-
       <div class="action-row" style="margin-bottom:16px;">
         <button type="button" class="btn btn-sm" id="addItemBtn">+ Add Another Item</button>
       </div>
-
       <div class="line-block" style="border-top:1px solid var(--border-strong);">
         <div style="display:flex; justify-content:space-between; font-size:0.84rem; color:var(--text-secondary);">
           <span>Live Split Distribution</span>
           <b>\u20B9${round2(grandTotal)}</b>
         </div>
-
         <div class="split-bar-track" aria-hidden="true">
           ${state.members
             .map((m, i) => {
-              const share = totals[m.id] || 0;
-              const pct = grandTotal > 0 ? (share / grandTotal) * 100 : 0;
-              return pct > 0
-                ? '<div class="split-bar-seg" style="width:' + pct + '%; background:' + segColors[i % segColors.length] + ';"></div>'
-                : "";
+              const pct = grandTotal > 0 ? ((totals[m.id] || 0) / grandTotal) * 100 : 0;
+              return pct > 0 ? `<div class="split-bar-seg" style="width:${pct}%; background:${segColors[i % segColors.length]};"></div>` : "";
             })
             .join("")}
         </div>
-
         ${state.members
           .map((m, i) => {
-            const share = totals[m.id] || 0;
-            const dot =
-              '<span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:' +
-              segColors[i % segColors.length] +
-              '; margin-right:6px;"></span>';
-            return (
-              '<div style="display:flex; justify-content:space-between; font-size:0.86rem; color:var(--text-secondary); padding:3px 0;"><span>' +
-              dot +
-              m.name +
-              (m.id === localDraft.payerId ? " (paid)" : "") +
-              "</span><b>\u20B9" +
-              share +
-              "</b></div>"
-            );
+            const dot = `<span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:${segColors[i % segColors.length]}; margin-right:6px;"></span>`;
+            return `<div style="display:flex; justify-content:space-between; font-size:0.86rem; color:var(--text-secondary); padding:3px 0;"><span>${dot}${m.name}${m.id === localDraft.payerId ? " (paid)" : ""}</span><b>\u20B9${totals[m.id] || 0}</b></div>`;
           })
           .join("")}
       </div>
-
-      <button type="button" class="btn btn-primary" id="saveSplitBtn">Create & Share Split</button>
+      <button type="button" class="btn btn-primary" id="saveSplitBtn">Create &amp; Share Split</button>
     </div>
   `;
 }
 
 function renderDuesTab(currentUserId, isAdmin) {
-  const debtsToShow = isAdmin
-    ? state.debts
-    : state.debts.filter((d) => d.debtorId === currentUserId || d.payerId === currentUserId);
+  const list = isAdmin ? state.debts : state.debts.filter((d) => d.debtorId === currentUserId || d.payerId === currentUserId);
+  if (!list.length) return '<div class="line-block" style="color:var(--text-muted);">No dues involving you right now.</div>';
 
-  if (!debtsToShow.length) {
-    return '<div class="line-block" style="color:var(--text-muted);">No dues involving you right now.</div>';
-  }
-
-  const totalVisible = round2(debtsToShow.reduce((s, d) => s + (Number(d.amount) || 0), 0));
-  const settledVisible = round2(
-    debtsToShow.filter((d) => d.status === "settled").reduce((s, d) => s + (Number(d.amount) || 0), 0)
-  );
+  const totalVisible = round2(list.reduce((s, d) => s + (Number(d.amount) || 0), 0));
+  const settledVisible = round2(list.filter((d) => d.status === "settled").reduce((s, d) => s + (Number(d.amount) || 0), 0));
   const clearedPct = totalVisible > 0 ? Math.round((settledVisible / totalVisible) * 100) : 0;
 
   return `
@@ -976,82 +656,47 @@ function renderDuesTab(currentUserId, isAdmin) {
       <div class="split-bar-track" style="margin-bottom:16px;">
         <div class="split-bar-seg" style="width:${clearedPct}%; background:var(--ok);"></div>
       </div>
-      ${debtsToShow
+      ${list
         .map((d) => {
           const isPayer = d.payerId === currentUserId;
           const isDebtor = d.debtorId === currentUserId && d.payerId !== currentUserId;
-          const canSettle = isPayer || isAdmin;
           const upiUri = isDebtor ? buildUpiLink(d) : "";
           const upiId = isDebtor ? getMemberUpi(d.payerId) : "";
-          const statusText =
-            d.status === "settled"
-              ? "Settled"
-              : d.status === "cash_requested"
-              ? "Cash Requested"
-              : "Pending";
-
-          const lineClass =
-            d.status === "settled"
-              ? "debt-line"
-              : d.debtorId === currentUserId
-              ? "debt-line open-owe"
-              : d.payerId === currentUserId
-              ? "debt-line open-get"
-              : "debt-line open-other";
+          const statusText = d.status === "settled" ? "Settled" : d.status === "cash_requested" ? "Cash Requested" : "Pending";
+          const cls = d.status === "settled" ? "debt-line" : d.debtorId === currentUserId ? "debt-line open-owe" : d.payerId === currentUserId ? "debt-line open-get" : "debt-line open-other";
 
           return `
-            <div class="${lineClass}">
+            <div class="${cls}">
               <div class="debt-top">
                 <div>
-                  <div style="font-weight:700;">${getMemberName(d.debtorId)} \u2192 ${getMemberName(d.payerId)}</div>
-                  <div style="font-size:0.8rem; color:var(--text-muted);">${d.title}${d.dueDate ? " \u00B7 Due " + d.dueDate : ""}</div>
+                  <div style="font-weight:700;">${getMemberName(d.debtorId)} → ${getMemberName(d.payerId)}</div>
+                  <div style="font-size:0.8rem; color:var(--text-muted);">${d.title}${d.dueDate ? " · Due " + d.dueDate : ""}</div>
                 </div>
                 <div>
                   <div class="debt-amount">\u20B9${d.amount}</div>
                   <span class="badge ${d.status}">${statusText}</span>
                 </div>
               </div>
-
-              <div style="font-size:0.8rem; color:var(--text-secondary); margin-top:6px;">
-                ${(d.itemsBreakdown || []).join(" \u00B7 ")}
-              </div>
-
+              <div style="font-size:0.8rem; color:var(--text-secondary); margin-top:6px;">${(d.itemsBreakdown || []).join(" · ")}</div>
               ${
                 isDebtor && d.status !== "settled" && (upiUri || d.fixedQrDataUrl)
                   ? `
                     <div class="action-row">
-                      ${upiUri ? '<a href="' + upiUri + '" class="btn btn-primary btn-sm">Pay \u20B9' + d.amount + ' using QR / UPI</a>' : ""}
-                      ${upiId ? '<button type="button" class="btn btn-ghost btn-sm" data-copy-upi="' + upiId + '">Copy UPI ID</button>' : ""}
+                      ${upiUri ? `<a href="${upiUri}" class="btn btn-primary btn-sm">Pay \u20B9${d.amount} using QR / UPI</a>` : ""}
+                      ${upiId ? `<button type="button" class="btn btn-ghost btn-sm" data-copy-upi="${upiId}">Copy UPI ID</button>` : ""}
                     </div>
                     <div class="qr-line">
-                      ${
-                        d.fixedQrDataUrl
-                          ? '<img src="' + d.fixedQrDataUrl + '" alt="Payment QR" />'
-                          : '<img data-qr-img="' + d.id + '" alt="Auto UPI QR" />'
-                      }
-                      <div style="font-size:0.8rem; color:var(--text-secondary);">
-                        Scan or tap pay link for exact <b>\u20B9${d.amount}</b> to <b>${getMemberName(d.payerId)}</b>${upiId ? " (<code>" + upiId + "</code>)" : ""}.
-                      </div>
+                      ${d.fixedQrDataUrl ? `<img src="${d.fixedQrDataUrl}" alt="Payment QR" />` : `<img data-qr-img="${d.id}" alt="Auto UPI QR" />`}
+                      <div style="font-size:0.8rem; color:var(--text-secondary);">Scan or tap pay link for exact <b>\u20B9${d.amount}</b> to <b>${getMemberName(d.payerId)}</b>.</div>
                     </div>
                   `
                   : ""
               }
-
-              ${
-                isPayer && d.status !== "settled"
-                  ? `
-                    <div style="font-size:0.8rem; color:var(--text-secondary); margin-top:8px;">
-                      <b>${getMemberName(d.debtorId)}</b> owes you <b>\u20B9${d.amount}</b>${getMemberUpi(currentUserId) ? " \u00B7 Your UPI: <code>" + getMemberUpi(currentUserId) + "</code>" : " \u00B7 Set your UPI ID in Profile or Settings for instant QR pay"}.
-                    </div>
-                  `
-                  : ""
-              }
-
               <div class="action-row">
-                ${isDebtor && d.status === "pending" ? '<button type="button" class="btn btn-sm" data-req-cash="' + d.id + '">Pay in Cash</button>' : ""}
-                ${canSettle && d.status !== "settled" ? '<button type="button" class="btn btn-ok btn-sm" data-settle-debt="' + d.id + '">Mark Settled</button>' : ""}
-                ${isPayer && d.status !== "settled" ? '<label class="btn btn-ghost btn-sm" style="cursor:pointer;">Upload QR<input type="file" accept="image/*" data-upload-qr="' + d.id + '" hidden /></label>' : ""}
-                ${isAdmin ? '<button type="button" class="btn btn-ghost btn-sm" data-del-debt="' + d.id + '">Delete</button>' : ""}
+                ${isDebtor && d.status === "pending" ? `<button type="button" class="btn btn-sm" data-req-cash="${d.id}">Pay in Cash</button>` : ""}
+                ${(isPayer || isAdmin) && d.status !== "settled" ? `<button type="button" class="btn btn-ok btn-sm" data-settle-debt="${d.id}">Mark Settled</button>` : ""}
+                ${isPayer && d.status !== "settled" ? `<label class="btn btn-ghost btn-sm" style="cursor:pointer;">Upload QR<input type="file" accept="image/*" data-upload-qr="${d.id}" hidden /></label>` : ""}
+                ${isAdmin ? `<button type="button" class="btn btn-ghost btn-sm" data-del-debt="${d.id}">Delete</button>` : ""}
               </div>
             </div>
           `;
@@ -1061,74 +706,93 @@ function renderDuesTab(currentUserId, isAdmin) {
   `;
 }
 
-function renderProfileGraphs(userId) {
-  const stats = computeUserInsights(userId);
+function renderProfileTab(user) {
+  const stats = computeUserInsights(user.id);
   const maxVal = Math.max(stats.paidWholeTotal, stats.receivedFromOthers, stats.currentDebt, 1);
-  const wPaid = Math.round((stats.paidWholeTotal / maxVal) * 100);
-  const wRecv = Math.round((stats.receivedFromOthers / maxVal) * 100);
-  const wDebt = Math.round((stats.currentDebt / maxVal) * 100);
-
-  const history = state.debts.filter((d) => d.payerId === userId || d.debtorId === userId).slice(0, 12);
+  const history = state.debts.filter((d) => d.payerId === user.id || d.debtorId === user.id).slice(0, 12);
+  const hasPfp = Boolean(resolveAvatarSrc(user));
 
   return `
+    <div class="line-block">
+      <div class="profile-row">
+        ${renderAvatar(user)}
+        <div>
+          <div style="font-size:1.1rem; font-weight:700;">${user.name}</div>
+          <div style="font-size:0.84rem; color:var(--accent); font-weight:600;">@${user.userId}</div>
+          <div style="font-size:0.78rem; color:var(--text-muted);">${user.email || "Member Account"}</div>
+        </div>
+      </div>
+
+      <div class="field-group">
+        <label>Profile Photo (PFP)</label>
+        <div class="action-row" style="margin-top:0;">
+          <label class="btn btn-sm" style="cursor:pointer;">
+            ${isUploadingPfp ? "Saving Photo..." : "Upload Photo"}
+            <input type="file" accept="image/*" id="profileAvatarInput" hidden ${isUploadingPfp ? "disabled" : ""} />
+          </label>
+          ${hasPfp ? `<button type="button" class="btn btn-ghost btn-sm" id="clearAvatarBtn">Remove Photo</button>` : ""}
+        </div>
+      </div>
+
+      <div class="field-group">
+        <label for="profileNameInput">Display Name</label>
+        <input id="profileNameInput" type="text" value="${user.name}" />
+      </div>
+      <div class="field-group">
+        <label for="profileUserIdInput">Unique @userId</label>
+        <input id="profileUserIdInput" type="text" value="${user.userId}" style="text-transform:lowercase;" />
+      </div>
+      <div class="field-group">
+        <label for="profileUpiInput">UPI ID</label>
+        <input id="profileUpiInput" type="text" value="${user.upiId || ""}" placeholder="username@bank" />
+      </div>
+      <div class="field-group">
+        <label for="profilePasswordInput">Password</label>
+        <input id="profilePasswordInput" type="text" value="${user.password || defaultPasswordFromEmail(user.email)}" />
+      </div>
+      <button type="button" class="btn btn-primary" id="saveProfileBtn">Save Profile</button>
+    </div>
+
     <div class="line-block" style="margin-top:18px;">
       <div class="section-bar" style="margin-top:0;">
-        <h2>Activity & Settlement Graph</h2>
+        <h2>Activity &amp; Settlement Graph</h2>
         <span>Your history</span>
       </div>
-
       <div class="summary-strip" style="margin-bottom:14px;">
-        <div class="stat-item">
-          <div class="stat-label">Paid Whole Bills</div>
-          <div class="stat-value">\u20B9${stats.paidWholeTotal}</div>
-        </div>
-        <div class="stat-item">
-          <div class="stat-label">Sent to You</div>
-          <div class="stat-value get">\u20B9${stats.receivedFromOthers}</div>
-        </div>
-        <div class="stat-item">
-          <div class="stat-label">Your Debt</div>
-          <div class="stat-value owe">\u20B9${stats.currentDebt}</div>
-        </div>
+        <div class="stat-item"><div class="stat-label">Paid Whole Bills</div><div class="stat-value">\u20B9${stats.paidWholeTotal}</div></div>
+        <div class="stat-item"><div class="stat-label">Sent to You</div><div class="stat-value get">\u20B9${stats.receivedFromOthers}</div></div>
+        <div class="stat-item"><div class="stat-label">Your Debt</div><div class="stat-value owe">\u20B9${stats.currentDebt}</div></div>
       </div>
-
-      <svg viewBox="0 0 360 108" width="100%" role="img" aria-label="Activity comparison bars" style="display:block; overflow:visible; margin-bottom:18px;">
+      <svg viewBox="0 0 360 108" width="100%" role="img" style="display:block; overflow:visible; margin-bottom:18px;">
         <text x="0" y="16" fill="#cbd5e1" font-size="12" font-weight="600">Paid Whole Bills (\u20B9${stats.paidWholeTotal})</text>
         <rect x="0" y="22" width="360" height="8" rx="4" fill="#1b222c" />
-        <rect x="0" y="22" width="${Math.max(wPaid * 3.6, stats.paidWholeTotal > 0 ? 10 : 0)}" height="8" rx="4" fill="#f1f5f9" />
-
-        <text x="0" y="52" fill="#cbd5e1" font-size="12" font-weight="600">Received From Others (\u20B9${stats.receivedFromOthers} settled \u00B7 \u20B9${stats.awaitingFromOthers} open)</text>
+        <rect x="0" y="22" width="${Math.max(Math.round((stats.paidWholeTotal / maxVal) * 100) * 3.6, stats.paidWholeTotal > 0 ? 10 : 0)}" height="8" rx="4" fill="#f1f5f9" />
+        <text x="0" y="52" fill="#cbd5e1" font-size="12" font-weight="600">Received From Others (\u20B9${stats.receivedFromOthers} settled · \u20B9${stats.awaitingFromOthers} open)</text>
         <rect x="0" y="58" width="360" height="8" rx="4" fill="#1b222c" />
-        <rect x="0" y="58" width="${Math.max(wRecv * 3.6, stats.receivedFromOthers > 0 ? 10 : 0)}" height="8" rx="4" fill="#10b981" />
-
+        <rect x="0" y="58" width="${Math.max(Math.round((stats.receivedFromOthers / maxVal) * 100) * 3.6, stats.receivedFromOthers > 0 ? 10 : 0)}" height="8" rx="4" fill="#10b981" />
         <text x="0" y="88" fill="#cbd5e1" font-size="12" font-weight="600">Your Active Debt (\u20B9${stats.currentDebt})</text>
         <rect x="0" y="94" width="360" height="8" rx="4" fill="#1b222c" />
-        <rect x="0" y="94" width="${Math.max(wDebt * 3.6, stats.currentDebt > 0 ? 10 : 0)}" height="8" rx="4" fill="#ec4899" />
+        <rect x="0" y="94" width="${Math.max(Math.round((stats.currentDebt / maxVal) * 100) * 3.6, stats.currentDebt > 0 ? 10 : 0)}" height="8" rx="4" fill="#ec4899" />
       </svg>
 
       <div class="section-bar" style="margin-top:8px;">
         <h2>Transaction History</h2>
         <span>${history.length} recent</span>
       </div>
-
       ${
         history.length
           ? history
               .map((h) => {
-                const incoming = h.payerId === userId;
+                const incoming = h.payerId === user.id;
                 const peer = incoming ? getMemberName(h.debtorId) : getMemberName(h.payerId);
                 return `
                   <div class="history-item">
                     <div>
                       <div style="font-weight:600;">${h.title}</div>
-                      <div style="font-size:0.76rem; color:var(--text-muted);">
-                        ${incoming ? "From " + peer : "To " + peer} \u00B7 ${h.createdAt || "Recent"}
-                      </div>
+                      <div style="font-size:0.76rem; color:var(--text-muted);">${incoming ? "From " + peer : "To " + peer} · ${h.createdAt || "Recent"}</div>
                     </div>
                     <div style="text-align:right;">
-                      <div style="font-weight:700; color:${incoming ? "var(--ok)" : "var(--accent)"};">
-                        ${incoming ? "+" : "-"}\u20B9${h.amount}
-                      </div>
+                      <div style="font-weight:700; color:${incoming ? "var(--ok)" : "var(--accent)"};">${incoming ? "+" : "-"}\u20B9${h.amount}</div>
                       <div style="font-size:0.72rem; color:var(--text-muted);">${h.status === "settled" ? "Settled" : "Open"}</div>
                     </div>
                   </div>
@@ -1141,68 +805,17 @@ function renderProfileGraphs(userId) {
   `;
 }
 
-function renderProfileTab(user) {
-  const hasPhoto = Boolean(resolveAvatarSource(user));
-  return `
-    <div class="line-block">
-      <div class="profile-row">
-        ${renderAvatar(user)}
-        <div>
-          <div style="font-size:1.1rem; font-weight:700;">${user.name}</div>
-          <div style="font-size:0.84rem; color:var(--accent); font-weight:600;">@${user.userId}</div>
-          <div style="font-size:0.78rem; color:var(--text-muted);">${user.email || "Local Member Account"}</div>
-          <div style="font-size:0.78rem; color:var(--text-secondary); margin-top:2px;">UPI: <b>${user.upiId || "Not set"}</b></div>
-        </div>
-      </div>
-
-      <div class="field-group">
-        <label>Profile Photo (PFP)</label>
-        <div class="action-row" style="margin-top:0;">
-          <label class="btn btn-sm" style="cursor:pointer;">
-            Choose Photo
-            <input type="file" accept="image/*" id="profileAvatarInput" hidden />
-          </label>
-          ${hasPhoto ? '<button type="button" class="btn btn-ghost btn-sm" id="clearAvatarBtn">Remove Photo</button>' : ""}
-        </div>
-      </div>
-
-      <div class="field-group">
-        <label for="profileNameInput">Display Name</label>
-        <input id="profileNameInput" type="text" value="${user.name}" />
-      </div>
-
-      <div class="field-group">
-        <label for="profileUserIdInput">Unique @userId</label>
-        <input id="profileUserIdInput" type="text" value="${user.userId}" style="text-transform:lowercase;" />
-      </div>
-
-      <div class="field-group">
-        <label for="profileUpiInput">UPI ID (for receiving payments)</label>
-        <input id="profileUpiInput" type="text" value="${user.upiId || ""}" placeholder="username@bank" />
-      </div>
-
-      <div class="field-group">
-        <label for="profilePasswordInput">Account Password</label>
-        <input id="profilePasswordInput" type="text" value="${getMemberPassword(user)}" placeholder="Default: email prefix before @" />
-      </div>
-
-      <button type="button" class="btn btn-primary" id="saveProfileBtn">Save Profile</button>
-    </div>
-    ${renderProfileGraphs(user.id)}
-  `;
-}
-
 function renderSettingsTab(activeUser, isAdmin) {
-  const savedCfg = getSavedFirebaseConfig();
+  const cfg = getFirebaseConfig();
   return `
     <div>
       <div class="section-bar">
-        <h2>Your Payment & UPI Settings</h2>
+        <h2>UPI ID</h2>
         <span>@${activeUser.userId}</span>
       </div>
       <div class="line-block">
         <div class="field-group">
-          <label for="settingsUpiInput">Your UPI ID (used for payment links & QR)</label>
+          <label for="settingsUpiInput">Your UPI ID (for receiving payments)</label>
           <input id="settingsUpiInput" type="text" value="${activeUser.upiId || ""}" placeholder="yourname@okaxis" />
         </div>
         <button type="button" class="btn btn-primary btn-sm" id="saveSettingsUpiBtn" style="width:auto;">Save UPI ID</button>
@@ -1212,38 +825,22 @@ function renderSettingsTab(activeUser, isAdmin) {
         <h2>Group Members</h2>
         <span>${state.members.length} active</span>
       </div>
-
       <div class="line-block">
         <div class="chips">
           ${state.members
             .map(
               (m) =>
-                '<span class="chip ' +
-                (m.id === activeUser.id ? "selected" : "") +
-                '">' +
-                m.name +
-                " (@" +
-                m.userId +
-                ") \u00B7 " +
-                presenceText(m) +
-                (isAdmin && m.id !== activeUser.id
-                  ? '<button type="button" class="btn-ghost" style="border:none; color:inherit; padding:0 2px; cursor:pointer;" data-rm-member="' +
-                    m.id +
-                    '">\u00D7</button>'
-                  : "") +
-                "</span>"
+                `<span class="chip ${m.id === activeUser.id ? "selected" : ""}">${m.name} (@${m.userId})${
+                  isAdmin && m.id !== activeUser.id
+                    ? `<button type="button" class="btn-ghost" style="border:none; color:inherit; padding:0 2px; cursor:pointer;" data-rm-member="${m.id}">×</button>`
+                    : ""
+                }</span>`
             )
             .join("")}
         </div>
-
         ${
           isAdmin
-            ? `
-              <div class="grid-2" style="margin-top:12px;">
-                <input id="newMemberName" type="text" placeholder="Member name" />
-                <button type="button" class="btn" id="addMemberBtn">Add Member</button>
-              </div>
-            `
+            ? `<div class="grid-2" style="margin-top:12px;"><input id="newMemberName" type="text" placeholder="Member name" /><button type="button" class="btn" id="addMemberBtn">Add Member</button></div>`
             : ""
         }
       </div>
@@ -1254,27 +851,21 @@ function renderSettingsTab(activeUser, isAdmin) {
         isAdmin
           ? `
             <div class="section-bar">
-              <h2>Admin Security & Room Sync</h2>
-              <span>${syncMode === "cloud" ? (lastSyncError ? "Sync Issue: " + lastSyncError : "Cloud Live") : "Local Only"}${lastSyncError ? " (" + lastSyncError + ")" : ""}</span>
+              <h2>Room Sync &amp; Security</h2>
+              <span>${syncMode === "cloud" ? (lastSyncError || "Cloud Live") : "Local Only"}</span>
             </div>
             <div class="line-block">
               <div class="action-row" style="margin-top:0; margin-bottom:12px;">
                 <button type="button" class="btn btn-sm" id="changePinBtn">Change PIN</button>
-                <button type="button" class="btn btn-ghost btn-sm" id="lockPinBtn">Lock Admin</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="lockAdminBtn">Lock Admin</button>
               </div>
               <div class="field-group">
                 <label for="syncRoomInput">Room ID</label>
                 <input id="syncRoomInput" type="text" value="${state.groupCode || "hostel-circle"}" />
               </div>
               <div class="grid-2">
-                <div class="field-group">
-                  <label for="syncApiKeyInput">API Key</label>
-                  <input id="syncApiKeyInput" type="text" value="${savedCfg?.apiKey || ""}" />
-                </div>
-                <div class="field-group">
-                  <label for="syncProjectIdInput">Project ID</label>
-                  <input id="syncProjectIdInput" type="text" value="${savedCfg?.projectId || ""}" />
-                </div>
+                <div class="field-group"><label for="syncApiKeyInput">API Key</label><input id="syncApiKeyInput" type="text" value="${cfg?.apiKey || ""}" /></div>
+                <div class="field-group"><label for="syncProjectIdInput">Project ID</label><input id="syncProjectIdInput" type="text" value="${cfg?.projectId || ""}" /></div>
               </div>
               <div class="action-row">
                 <button type="button" class="btn btn-sm" id="saveSyncBtn">Save Sync</button>
@@ -1288,11 +879,89 @@ function renderSettingsTab(activeUser, isAdmin) {
   `;
 }
 
+function render() {
+  const root = document.getElementById("app");
+  if (!state.session.loggedIn) {
+    root.innerHTML = renderAuthScreen();
+    bindAuthEvents();
+    return;
+  }
+
+  const activeUser = state.members.find((m) => m.id === state.session.userId);
+  if (!activeUser) {
+    state.session = { ...defaultState.session };
+    saveLocalOnly();
+    root.innerHTML = renderAuthScreen();
+    bindAuthEvents();
+    return;
+  }
+
+  const isAdmin = activeUser.role === "admin" && isAdminUnlocked();
+  const visibleDebts = isAdmin ? state.debts : state.debts.filter((d) => d.debtorId === activeUser.id || d.payerId === activeUser.id);
+  const openDebts = visibleDebts.filter((d) => d.status !== "settled");
+  const myOwe = openDebts.filter((d) => d.debtorId === activeUser.id).reduce((s, d) => s + d.amount, 0);
+  const owedToMe = openDebts.filter((d) => d.payerId === activeUser.id).reduce((s, d) => s + d.amount, 0);
+
+  const tabContent = {
+    split: () => renderSplitTab(),
+    dues: () => renderDuesTab(activeUser.id, isAdmin),
+    profile: () => renderProfileTab(activeUser),
+    settings: () => renderSettingsTab(activeUser, isAdmin),
+  }[state.activeTab]?.() || "";
+
+  root.innerHTML = `
+    <header class="app-header">
+      <div class="app-header-inner">
+        <div class="brand-mark" id="homeBrandBtn">
+          <span class="brand-glyph">U</span>
+          <div>
+            <div class="brand-name">Udhar</div>
+            <div class="brand-meta">@${activeUser.userId}</div>
+          </div>
+        </div>
+        <nav class="desktop-nav">
+          ${TABS.map((t) => `<button type="button" class="nav-link ${state.activeTab === t.id ? "active" : ""}" data-nav="${t.id}">${t.label}${t.id === "dues" ? ` (${openDebts.length})` : ""}</button>`).join("")}
+        </nav>
+        <div class="header-controls">
+          <button type="button" class="btn btn-ghost btn-sm" id="signOutBtn">Log Out</button>
+          <button type="button" class="hamburger-btn" id="hamburgerBtn" aria-label="Toggle menu">${menuOpen ? "✕" : "☰"}</button>
+        </div>
+      </div>
+    </header>
+
+    <div class="drawer-backdrop ${menuOpen ? "open" : ""}" id="drawerBackdrop"></div>
+    <aside class="nav-drawer ${menuOpen ? "open" : ""}" id="navDrawer">
+      <div class="drawer-head">
+        <div class="profile-row" style="border:none; padding:0; margin:0; gap:10px;">
+          ${renderAvatar(activeUser)}
+          <div>
+            <div style="font-weight:700;">${activeUser.name}</div>
+            <div style="font-size:0.78rem; color:var(--text-muted);">@${activeUser.userId}</div>
+          </div>
+        </div>
+        <button type="button" class="hamburger-btn" id="closeDrawerBtn">✕</button>
+      </div>
+      ${TABS.map((t) => `<button type="button" class="drawer-link ${state.activeTab === t.id ? "active" : ""}" data-nav="${t.id}"><span>${t.drawerLabel}</span><span>${t.id === "dues" ? openDebts.length : "→"}</span></button>`).join("")}
+    </aside>
+
+    <main class="flow-wrap">
+      ${subtleAlertText ? `<div class="subtle-notice"><span>${subtleAlertText}</span><button type="button" class="btn btn-ghost btn-sm" id="dismissNoticeBtn">✕</button></div>` : ""}
+      <div class="summary-strip">
+        <div class="stat-item"><div class="stat-label">You Owe</div><div class="stat-value owe">\u20B9${round2(myOwe)}</div></div>
+        <div class="stat-item" style="text-align:right;"><div class="stat-label">Owed to You</div><div class="stat-value get">\u20B9${round2(owedToMe)}</div></div>
+      </div>
+      ${tabContent}
+    </main>
+  `;
+
+  bindMainEvents(activeUser);
+  hydrateQrs();
+}
+
 function bindAuthEvents() {
   document.querySelectorAll("[data-role-mode]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.session.pendingRole = btn.dataset.roleMode;
-      state.session.stage = "auth";
       saveLocalOnly();
       render();
     });
@@ -1302,21 +971,13 @@ function bindAuthEvents() {
     const btn = document.getElementById("memberLoginBtn");
     const email = (document.getElementById("authEmailInput")?.value || "").trim().toLowerCase();
     const rawHandle = (document.getElementById("authHandleInput")?.value || "").trim();
-    const rawPassword = (document.getElementById("authPasswordInput")?.value || "").trim();
+    const rawPwd = (document.getElementById("authPasswordInput")?.value || "").trim();
 
-    if (!email || !email.includes("@")) {
-      window.alert("Enter a valid email address.");
-      return;
-    }
-
-    const defaultPwd = defaultPasswordFromEmail(email);
-    const handle = sanitizeHandle(rawHandle || defaultPwd);
-    const password = rawPassword || defaultPwd;
-
-    if (!handle || handle.length < 2) {
-      window.alert("Enter a valid username (at least 2 characters).");
-      return;
-    }
+    if (!email || !email.includes("@")) return window.alert("Enter a valid email address.");
+    const defPwd = defaultPasswordFromEmail(email);
+    const handle = sanitizeHandle(rawHandle || defPwd);
+    const password = rawPwd || defPwd;
+    if (handle.length < 2) return window.alert("Enter a username of at least 2 characters.");
 
     if (btn) {
       btn.disabled = true;
@@ -1324,95 +985,44 @@ function bindAuthEvents() {
     }
 
     try {
-      // Pull latest cloud members before checking credentials so other phones stay in sync
-      if (cloudDocRef && syncMode === "cloud") {
-        try {
-          const snap = await getDoc(cloudDocRef);
-          if (snap.exists()) {
-            const remote = snap.data() || {};
-            if (Array.isArray(remote.members) && remote.members.length) {
-              state.members = enforceAdminEmail(mergeById(state.members, remote.members, "id"));
-            }
-            if (Array.isArray(remote.debts)) {
-              state.debts = mergeById(state.debts, remote.debts, "id");
-            }
-          }
-        } catch (err) {
-          lastSyncError = err?.code || err?.message || "Sync check warning";
-        }
-      }
-
-      // Match existing account by email or @username
-      let member = state.members.find(
-        (m) =>
-          ((m.email || "").trim().toLowerCase() === email) ||
-          (sanitizeHandle(m.userId) === handle && !(m.email || "").trim())
-      );
+      await refreshFromCloudOnce();
+      let member = state.members.find((m) => (m.email || "").trim().toLowerCase() === email);
 
       if (member) {
-        const expectedPwd = getMemberPassword(member);
+        const expectedPwd = member.password || defaultPasswordFromEmail(member.email);
         if (password !== expectedPwd) {
-          window.alert("Incorrect password. Default password is your email prefix before @.");
-          return;
+          return window.alert("Incorrect password. Default password is your email prefix before @.");
         }
-        if (member.role === "admin" && !verifyAdminPin("Enter 4-digit Admin PIN for " + ADMIN_EMAIL + ":")) {
-          return;
-        }
-
-        // Update missing email/password/handle if they were added manually by admin earlier
-        const nextHandle = !isUserIdTaken(handle, member.id) ? handle : member.userId;
+        if (member.role === "admin" && !verifyAdminPin(`Enter 4-digit Admin PIN for ${ADMIN_EMAIL}:`)) return;
         member = {
           ...member,
-          email: member.email || email,
-          userId: nextHandle || handle,
+          userId: !state.members.some((x) => x.id !== member.id && sanitizeHandle(x.userId) === handle) ? handle : member.userId,
           password: member.password || password,
           updatedAt: Date.now(),
         };
         state.members = state.members.map((m) => (m.id === member.id ? member : m));
       } else {
-        if (isUserIdTaken(handle)) {
-          window.alert("@" + handle + " is already taken by another member. Pick a different username.");
-          return;
+        if (state.members.some((x) => sanitizeHandle(x.userId) === handle)) {
+          return window.alert(`@${handle} is already taken. Pick another username.`);
         }
-        const displayName = rawHandle
-          ? rawHandle.replace(/^@+/, "").trim()
-          : defaultPwd.charAt(0).toUpperCase() + defaultPwd.slice(1);
-
-        member = {
-          id: "u_" + Date.now().toString(36),
+        member = makeMemberRecord({
           userId: handle,
-          name: displayName,
+          name: rawHandle ? rawHandle.replace(/^@+/, "").trim() : defPwd.charAt(0).toUpperCase() + defPwd.slice(1),
           email,
           password,
           role: email === ADMIN_EMAIL ? "admin" : "member",
-          approved: true,
-          password: handle,
-        upiId: "",
-        avatarDataUrl: "",
-        updatedAt: Date.now(),
-        };
+        });
         state.members.push(member);
       }
 
-      state.session = {
-        loggedIn: true,
-        userId: member.id,
-        role: member.role || "member",
-        stage: "auth",
-        pendingEmail: email,
-        pendingName: handle,
-        pendingAvatarUrl: "",
-        pendingRole: member.role || "member",
-      };
+      state.session = { loggedIn: true, userId: member.id, role: member.role, pendingEmail: email, pendingName: handle, pendingRole: member.role };
       localDraft = loadUserDraft(member.id, state.members);
-      touchPresence();
       saveState();
       render();
     } finally {
-      const b = document.getElementById("memberLoginBtn");
-      if (b) {
-        b.disabled = false;
-        b.textContent = "Continue to Udhar";
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Continue to Udhar";
       }
     }
   });
@@ -1420,406 +1030,261 @@ function bindAuthEvents() {
   document.getElementById("adminSignInBtn")?.addEventListener("click", async () => {
     const email = (document.getElementById("adminEmailInput")?.value || "").trim().toLowerCase();
     const pin = (document.getElementById("adminPinInput")?.value || "").trim();
-    if (email !== ADMIN_EMAIL) {
-      window.alert("Access denied. Only " + ADMIN_EMAIL + " is authorized as Admin.");
-      return;
-    }
-    if (pin !== getAdminPin()) {
-      window.alert("Incorrect Admin PIN.");
-      return;
-    }
+    if (email !== ADMIN_EMAIL) return window.alert(`Only ${ADMIN_EMAIL} is authorized as Admin.`);
+    if (pin !== getAdminPin()) return window.alert("Incorrect Admin PIN.");
 
-    if (cloudDocRef && syncMode === "cloud") {
-      try {
-        const snap = await getDoc(cloudDocRef);
-        if (snap.exists()) {
-          const remote = snap.data() || {};
-          if (Array.isArray(remote.members) && remote.members.length) {
-            state.members = enforceAdminEmail(mergeById(state.members, remote.members, "id"));
-          }
-          if (Array.isArray(remote.debts)) {
-            state.debts = mergeById(state.debts, remote.debts, "id");
-          }
-        }
-      } catch {}
-    }
-
+    await refreshFromCloudOnce();
     sessionStorage.setItem(ADMIN_UNLOCK_KEY, "1");
     state.members = enforceAdminEmail(state.members);
-    const adminMember = state.members.find((m) => m.role === "admin");
+    const admin = state.members.find((m) => m.role === "admin");
 
-    state.session = {
-      loggedIn: true,
-      userId: adminMember.id,
-      role: "admin",
-      stage: "auth",
-      pendingEmail: "",
-      pendingName: "",
-      pendingAvatarUrl: "",
-      pendingRole: "admin",
-    };
-    localDraft = loadUserDraft(adminMember.id, state.members);
-    touchPresence();
+    state.session = { loggedIn: true, userId: admin.id, role: "admin", pendingEmail: "", pendingName: "", pendingRole: "admin" };
+    localDraft = loadUserDraft(admin.id, state.members);
     saveState();
     render();
   });
 }
 
-function bindMainEvents(activeUser, isAdmin) {
-  const appRoot = document.getElementById("app");
-  if (!appRoot) return;
+function bindMainEvents(activeUser) {
+  const root = document.getElementById("app");
+  if (!root) return;
+  if (root._click) root.removeEventListener("click", root._click);
+  if (root._input) root.removeEventListener("input", root._input);
+  if (root._change) root.removeEventListener("change", root._change);
 
-  if (appRoot._udharClickHandler) {
-    appRoot.removeEventListener("click", appRoot._udharClickHandler);
-  }
-  if (appRoot._udharChangeHandler) {
-    appRoot.removeEventListener("change", appRoot._udharChangeHandler);
-  }
-  if (appRoot._udharInputHandler) {
-    appRoot.removeEventListener("input", appRoot._udharInputHandler);
-  }
+  const currentUser = () => state.members.find((m) => m.id === activeUser.id) || activeUser;
 
-  const closeMenu = () => {
-    if (!menuOpen) return;
-    menuOpen = false;
-    document.getElementById("navDrawer")?.classList.remove("open");
-    document.getElementById("drawerBackdrop")?.classList.remove("open");
-    const hb = document.getElementById("hamburgerBtn");
-    if (hb) {
-      hb.setAttribute("aria-expanded", "false");
-      hb.textContent = "\u2630";
-    }
-  };
+  root._click = (e) => {
+    const t = e.target instanceof Element ? e.target : null;
+    if (!t) return;
+    const me = currentUser();
 
-  appRoot._udharClickHandler = (e) => {
-    const target = e.target instanceof Element ? e.target : null;
-    if (!target) return;
-
-    if (target.closest("#hamburgerBtn")) {
-      e.preventDefault();
+    if (t.closest("#hamburgerBtn")) {
       menuOpen = !menuOpen;
-      render();
-      return;
+      return render();
     }
-
-    if (target.closest("#closeDrawerBtn") || target.closest("#drawerBackdrop")) {
-      e.preventDefault();
-      closeMenu();
-      render();
-      return;
+    if (t.closest("#closeDrawerBtn") || t.closest("#drawerBackdrop")) {
+      menuOpen = false;
+      return render();
     }
-
-    if (target.closest("#homeBrandBtn")) {
-      e.preventDefault();
+    if (t.closest("#homeBrandBtn")) {
       menuOpen = false;
       state.activeTab = "split";
       saveLocalOnly();
-      window.scrollTo({ top: 0, behavior: "instant" });
-      render();
-      return;
+      return render();
     }
 
-    const navEl = target.closest("[data-nav]");
-    if (navEl) {
-      e.preventDefault();
-      const nextTab = navEl.getAttribute("data-nav");
-      if (nextTab) {
-        menuOpen = false;
-        state.activeTab = nextTab;
-        saveLocalOnly();
-        window.scrollTo({ top: 0, behavior: "instant" });
-        render();
-      }
-      return;
-    }
-
-    if (target.closest("#headerLogoutBtn") || target.closest("#signOutBtn")) {
-      e.preventDefault();
-      if (activeUser.role === "admin") {
-        sessionStorage.removeItem(ADMIN_UNLOCK_KEY);
-      }
+    const nav = t.closest("[data-nav]");
+    if (nav) {
       menuOpen = false;
-      state.session = { ...defaultState.session, stage: "auth" };
+      state.activeTab = nav.getAttribute("data-nav");
       saveLocalOnly();
-      render();
-      return;
+      return render();
     }
 
-    if (target.closest("#dismissNoticeBtn")) {
+    if (t.closest("#signOutBtn")) {
+      sessionStorage.removeItem(ADMIN_UNLOCK_KEY);
+      menuOpen = false;
+      state.session = { ...defaultState.session };
+      saveLocalOnly();
+      return render();
+    }
+
+    if (t.closest("#dismissNoticeBtn")) {
       subtleAlertText = "";
-      render();
-      return;
+      return render();
     }
 
-    const presetBtn = target.closest("[data-preset-title]");
-    if (presetBtn) {
-      localDraft.title = presetBtn.getAttribute("data-preset-title") || "";
+    const preset = t.closest("[data-preset-title]");
+    if (preset) {
+      localDraft.title = preset.getAttribute("data-preset-title") || "";
       saveUserDraft();
-      render();
-      return;
+      return render();
     }
 
-    const qtyBtn = target.closest("[data-enable-qty]");
+    const qtyBtn = t.closest("[data-enable-qty]");
     if (qtyBtn) {
-      const idx = Number(qtyBtn.getAttribute("data-enable-qty"));
-      if (localDraft.items[idx]) {
-        localDraft.items[idx].showQty = true;
+      const it = localDraft.items[Number(qtyBtn.getAttribute("data-enable-qty"))];
+      if (it) {
+        it.showQty = true;
         saveUserDraft();
         render();
       }
       return;
     }
 
-    const allBtn = target.closest("[data-toggle-all]");
+    const allBtn = t.closest("[data-toggle-all]");
     if (allBtn) {
-      const idx = Number(allBtn.getAttribute("data-toggle-all"));
-      const item = localDraft.items[idx];
-      if (item) {
-        const cur = getItemSharesMap(item, state.members);
-        const allOne =
-          state.members.length > 0 &&
-          state.members.every((m) => (cur[m.id] || 0) === 1);
-        item.participants = allOne
-          ? {}
-          : Object.fromEntries(state.members.map((m) => [m.id, 1]));
+      const it = localDraft.items[Number(allBtn.getAttribute("data-toggle-all"))];
+      if (it) {
+        const cur = getItemSharesMap(it, state.members);
+        const allOne = state.members.length > 0 && state.members.every((m) => (cur[m.id] || 0) === 1);
+        it.participants = allOne ? {} : Object.fromEntries(state.members.map((m) => [m.id, 1]));
         saveUserDraft();
         render();
       }
       return;
     }
 
-    const pChip = target.closest("[data-toggle-p]");
+    const pChip = t.closest("[data-toggle-p]");
     if (pChip) {
-      const raw = pChip.getAttribute("data-toggle-p") || "";
-      const [idxStr, mid] = raw.split(":");
-      const idx = Number(idxStr);
-      const item = localDraft.items[idx];
-      if (item && mid) {
-        const cur = getItemSharesMap(item, state.members);
-        const nextCount = ((cur[mid] || 0) + 1) % 6; // 0 -> 1x -> 2x -> 3x -> 4x -> 5x -> 0
-        if (nextCount === 0) {
-          delete cur[mid];
-        } else {
-          cur[mid] = nextCount;
-        }
-        item.participants = cur;
+      const [iStr, mid] = (pChip.getAttribute("data-toggle-p") || "").split(":");
+      const it = localDraft.items[Number(iStr)];
+      if (it && mid) {
+        const cur = getItemSharesMap(it, state.members);
+        const next = ((cur[mid] || 0) + 1) % 6;
+        if (next === 0) delete cur[mid];
+        else cur[mid] = next;
+        it.participants = cur;
         saveUserDraft();
         render();
       }
       return;
     }
 
-    const resetPBtn = target.closest("[data-reset-p]");
-    if (resetPBtn) {
-      const idx = Number(resetPBtn.getAttribute("data-reset-p"));
-      if (localDraft.items[idx]) {
-        localDraft.items[idx].participants = {};
+    const resetP = t.closest("[data-reset-p]");
+    if (resetP) {
+      const it = localDraft.items[Number(resetP.getAttribute("data-reset-p"))];
+      if (it) {
+        it.participants = {};
         saveUserDraft();
         render();
       }
       return;
     }
 
-    const rmItemBtn = target.closest("[data-rm-item]");
-    if (rmItemBtn) {
-      const idx = Number(rmItemBtn.getAttribute("data-rm-item"));
-      if (localDraft.items.length > 1) {
-        localDraft.items.splice(idx, 1);
-        saveUserDraft();
-        render();
-      }
-      return;
-    }
-
-    if (target.closest("#addItemBtn")) {
-      localDraft.items.push({
-        id: "i_" + Date.now(),
-        name: "",
-        qty: 1,
-        price: 0,
-        showQty: false,
-        participants: Object.fromEntries(state.members.map((m) => [m.id, 1])),
-      });
+    const rmItem = t.closest("[data-rm-item]");
+    if (rmItem && localDraft.items.length > 1) {
+      localDraft.items.splice(Number(rmItem.getAttribute("data-rm-item")), 1);
       saveUserDraft();
-      render();
-      return;
+      return render();
     }
 
-    if (target.closest("#saveSplitBtn")) {
-      createDebts();
-      return;
+    if (t.closest("#addItemBtn")) {
+      localDraft.items.push({ id: "i_" + Date.now(), name: "", qty: 1, price: 0, showQty: false, participants: Object.fromEntries(state.members.map((m) => [m.id, 1])) });
+      saveUserDraft();
+      return render();
     }
 
-    const cashBtn = target.closest("[data-req-cash]");
-    if (cashBtn) {
-      requestCashPayment(cashBtn.getAttribute("data-req-cash"));
-      return;
-    }
+    if (t.closest("#saveSplitBtn")) return createDebts();
 
-    const settleBtn = target.closest("[data-settle-debt]");
-    if (settleBtn) {
-      settleDebt(settleBtn.getAttribute("data-settle-debt"));
-      return;
-    }
-
-    const delDebtBtn = target.closest("[data-del-debt]");
-    if (delDebtBtn) {
-      deleteDebt(delDebtBtn.getAttribute("data-del-debt"));
-      return;
-    }
-
-    const copyUpiBtn = target.closest("[data-copy-upi]");
-    if (copyUpiBtn) {
-      const upiVal = copyUpiBtn.getAttribute("data-copy-upi") || "";
-      if (upiVal && navigator.clipboard?.writeText) {
-        navigator.clipboard.writeText(upiVal).catch(() => {});
+    const reqCash = t.closest("[data-req-cash]");
+    if (reqCash) {
+      const d = state.debts.find((x) => x.id === reqCash.getAttribute("data-req-cash"));
+      if (d) {
+        d.status = "cash_requested";
+        d.updatedAt = Date.now();
+        persistAndSync("Cash payment requested");
       }
-      window.alert("UPI ID: " + upiVal);
       return;
     }
 
-    if (target.closest("#clearAvatarBtn")) {
-      activeUser.avatarDataUrl = "";
-      activeUser.avatarUrl = "";
-      persistAndSync("Removed profile photo");
+    const settle = t.closest("[data-settle-debt]");
+    if (settle) {
+      const d = state.debts.find((x) => x.id === settle.getAttribute("data-settle-debt"));
+      if (d) {
+        d.status = "settled";
+        d.updatedAt = Date.now();
+        persistAndSync(`Settled \u20B9${d.amount}`);
+      }
       return;
     }
 
-    if (target.closest("#saveProfileBtn")) {
+    const delDebt = t.closest("[data-del-debt]");
+    if (delDebt) {
+      state.debts = state.debts.filter((x) => x.id !== delDebt.getAttribute("data-del-debt"));
+      return persistAndSync("Deleted entry");
+    }
+
+    const copyUpi = t.closest("[data-copy-upi]");
+    if (copyUpi) {
+      const val = copyUpi.getAttribute("data-copy-upi") || "";
+      navigator.clipboard?.writeText(val).catch(() => {});
+      return window.alert("UPI ID: " + val);
+    }
+
+    if (t.closest("#clearAvatarBtn")) {
+      me.avatarDataUrl = "";
+      me.avatarUrl = "";
+      me.updatedAt = Date.now();
+      return persistAndSync("Removed profile photo");
+    }
+
+    if (t.closest("#saveProfileBtn")) {
       const nameVal = (document.getElementById("profileNameInput")?.value || "").trim();
       const handleVal = sanitizeHandle(document.getElementById("profileUserIdInput")?.value || "");
       const upiVal = (document.getElementById("profileUpiInput")?.value || "").trim();
-      if (!nameVal) {
-        window.alert("Display name cannot be empty.");
-        return;
-      }
-      activeUser.name = nameVal;
-      if (handleVal) {
-        const taken = state.members.some((m) => m.id !== activeUser.id && m.userId === handleVal);
-        if (taken) {
-          window.alert("@" + handleVal + " is already taken.");
-          return;
-        }
-        activeUser.userId = handleVal;
-      }
       const pwdVal = (document.getElementById("profilePasswordInput")?.value || "").trim();
-      activeUser.upiId = upiVal;
-      if (pwdVal) {
-        activeUser.password = pwdVal;
+      if (!nameVal) return window.alert("Display name cannot be empty.");
+      if (handleVal && state.members.some((m) => m.id !== me.id && sanitizeHandle(m.userId) === handleVal)) {
+        return window.alert(`@${handleVal} is already taken.`);
       }
-      activeUser.updatedAt = Date.now();
-      persistAndSync("Updated profile, UPI ID & password");
-      return;
+      me.name = nameVal;
+      if (handleVal) me.userId = handleVal;
+      me.upiId = upiVal;
+      if (pwdVal) me.password = pwdVal;
+      me.updatedAt = Date.now();
+      return persistAndSync("Profile saved");
     }
 
-    if (target.closest("#saveSettingsUpiBtn")) {
-      const upiVal = (document.getElementById("settingsUpiInput")?.value || "").trim();
-      activeUser.upiId = upiVal;
-      persistAndSync("Saved UPI ID (" + (upiVal || "cleared") + ")");
-      return;
+    if (t.closest("#saveSettingsUpiBtn")) {
+      me.upiId = (document.getElementById("settingsUpiInput")?.value || "").trim();
+      me.updatedAt = Date.now();
+      return persistAndSync("UPI ID saved");
     }
 
-    if (target.closest("#addMemberBtn") && isAdmin) {
+    if (t.closest("#addMemberBtn")) {
       const inp = document.getElementById("newMemberName");
       const rawName = (inp?.value || "").trim();
       if (!rawName) return;
-      const baseHandle = sanitizeHandle(rawName) || "member";
-      let handle = baseHandle;
+      const base = sanitizeHandle(rawName) || "member";
+      let handle = base;
       let n = 2;
-      while (state.members.some((m) => m.userId === handle)) {
-        handle = baseHandle + n++;
-      }
-      state.members.push({
-        id: "u_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 5),
-        userId: handle,
-        name: rawName,
-        email: "",
-        role: "member",
-        approved: true,
-        upiId: "",
-        avatarDataUrl: "",
-        updatedAt: Date.now(),
-      });
+      while (state.members.some((m) => sanitizeHandle(m.userId) === handle)) handle = base + n++;
+      state.members.push(makeMemberRecord({ userId: handle, name: rawName, password: handle }));
       if (inp) inp.value = "";
-      persistAndSync("Added " + rawName);
-      return;
+      return persistAndSync(`Added ${rawName}`);
     }
 
-    const rmMemBtn = target.closest("[data-rm-member]");
-    if (rmMemBtn && isAdmin) {
-      const mid = rmMemBtn.getAttribute("data-rm-member");
-      if (mid && mid !== activeUser.id) {
+    const rmMem = t.closest("[data-rm-member]");
+    if (rmMem) {
+      const mid = rmMem.getAttribute("data-rm-member");
+      if (mid && mid !== me.id) {
         state.members = state.members.filter((m) => m.id !== mid);
-        persistAndSync("Removed member");
+        return persistAndSync("Removed member");
+      }
+    }
+
+    if (t.closest("#unlockAdminBtn") && verifyAdminPin()) return render();
+    if (t.closest("#changePinBtn")) {
+      const next = window.prompt("Enter new 4-digit Admin PIN:", getAdminPin());
+      if (next && /^\d{4}$/.test(next.trim())) {
+        setAdminPin(next.trim());
+        notify("Updated Admin PIN");
+      } else if (next !== null) {
+        window.alert("PIN must be 4 digits.");
       }
       return;
     }
-
-    if (target.closest("#unlockAdminBtn")) {
-      if (verifyAdminPin("Enter 4-digit Admin PIN:")) {
-        render();
-      }
-      return;
-    }
-
-    if (target.closest("#genInviteBtn") && isAdmin) {
-      const newInv = { code: generateInviteCode(), createdAt: Date.now() };
-      state.inviteCodes.unshift(newInv);
-      persistAndSync("Generated invite code " + newInv.code);
-      return;
-    }
-
-    const copyInvBtn = target.closest("[data-copy-inv]");
-    if (copyInvBtn) {
-      const codeVal = copyInvBtn.getAttribute("data-copy-inv") || "";
-      if (codeVal && navigator.clipboard?.writeText) {
-        navigator.clipboard.writeText(codeVal).catch(() => {});
-      }
-      window.alert("Invite code: " + codeVal);
-      return;
-    }
-
-    const delInvBtn = target.closest("[data-del-inv]");
-    if (delInvBtn && isAdmin) {
-      const codeVal = delInvBtn.getAttribute("data-del-inv");
-      state.inviteCodes = state.inviteCodes.filter((c) => c.code !== codeVal);
-      persistAndSync("Removed invite code");
-      return;
-    }
-
-    if (target.closest("#changePinBtn") && isAdmin) {
-      const nextPin = window.prompt("Enter new 4-digit Admin PIN:", getAdminPin());
-      if (nextPin && /^\d{4}$/.test(nextPin.trim())) {
-        setAdminPin(nextPin.trim());
-        persistAndSync("Updated Admin PIN");
-      } else if (nextPin !== null) {
-        window.alert("PIN must be exactly 4 digits.");
-      }
-      return;
-    }
-
-    if (target.closest("#lockAdminBtn")) {
+    if (t.closest("#lockAdminBtn")) {
       sessionStorage.removeItem(ADMIN_UNLOCK_KEY);
-      render();
-      return;
+      return render();
     }
-
-    if (target.closest("#saveSyncBtn") && isAdmin) {
-      const roomVal = (document.getElementById("syncRoomInput")?.value || "").trim() || "hostel-circle";
-      const apiVal = (document.getElementById("syncApiKeyInput")?.value || "").trim();
-      const projVal = (document.getElementById("syncProjectIdInput")?.value || "").trim();
-      state.groupCode = roomVal;
+    if (t.closest("#saveSyncBtn")) {
+      state.groupCode = (document.getElementById("syncRoomInput")?.value || "").trim() || "hostel-circle";
       localStorage.setItem(
         SYNC_CFG_KEY,
-        JSON.stringify({ ...EMBEDDED_FIREBASE_CONFIG, apiKey: apiVal, projectId: projVal })
+        JSON.stringify({
+          ...FIREBASE_CONFIG,
+          apiKey: (document.getElementById("syncApiKeyInput")?.value || "").trim(),
+          projectId: (document.getElementById("syncProjectIdInput")?.value || "").trim(),
+        })
       );
       saveLocalOnly();
       initCloudSync();
-      render();
-      return;
+      return render();
     }
-
-    if (target.closest("#exportJsonBtn")) {
+    if (t.closest("#exportJsonBtn")) {
       const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -1830,88 +1295,99 @@ function bindMainEvents(activeUser, isAdmin) {
     }
   };
 
-  appRoot._udharInputHandler = (e) => {
-    const target = e.target instanceof Element ? e.target : null;
-    if (!target) return;
-
-    if (target.id === "billTitle") {
-      localDraft.title = target.value;
-      saveUserDraft();
-      return;
+  root._input = (e) => {
+    const t = e.target instanceof Element ? e.target : null;
+    if (!t) return;
+    if (t.id === "billTitle") {
+      localDraft.title = t.value;
+      return saveUserDraft();
     }
-    if (target.id === "billDue") {
-      localDraft.dueDate = target.value;
-      saveUserDraft();
-      return;
+    if (t.id === "billDue") {
+      localDraft.dueDate = t.value;
+      return saveUserDraft();
     }
-    if (target.hasAttribute("data-item-name")) {
-      const idx = Number(target.getAttribute("data-item-name"));
-      if (localDraft.items[idx]) {
-        localDraft.items[idx].name = target.value;
+    if (t.hasAttribute("data-item-name")) {
+      const it = localDraft.items[Number(t.getAttribute("data-item-name"))];
+      if (it) {
+        it.name = t.value;
         saveUserDraft();
       }
-      return;
-    }
-    if (target.hasAttribute("data-item-qty")) {
-      const idx = Number(target.getAttribute("data-item-qty"));
-      if (localDraft.items[idx]) {
-        localDraft.items[idx].qty = Math.max(1, Number(target.value) || 1);
+    } else if (t.hasAttribute("data-item-qty")) {
+      const it = localDraft.items[Number(t.getAttribute("data-item-qty"))];
+      if (it) {
+        it.qty = Math.max(1, Number(t.value) || 1);
         saveUserDraft();
       }
-      return;
-    }
-    if (target.hasAttribute("data-item-price")) {
-      const idx = Number(target.getAttribute("data-item-price"));
-      if (localDraft.items[idx]) {
-        localDraft.items[idx].price = Math.max(0, Number(target.value) || 0);
+    } else if (t.hasAttribute("data-item-price")) {
+      const it = localDraft.items[Number(t.getAttribute("data-item-price"))];
+      if (it) {
+        it.price = Math.max(0, Number(t.value) || 0);
         saveUserDraft();
       }
     }
   };
 
-  appRoot._udharChangeHandler = async (e) => {
-    const target = e.target instanceof Element ? e.target : null;
-    if (!target) return;
+  root._change = async (e) => {
+    const t = e.target instanceof Element ? e.target : null;
+    if (!t) return;
+    const me = currentUser();
 
-    if (target.id === "billPayer") {
-      localDraft.payerId = target.value;
+    if (t.id === "billPayer") {
+      localDraft.payerId = t.value;
       saveUserDraft();
-      render();
-      return;
+      return render();
     }
 
-    if (target.id === "profileAvatarInput" && target.files && target.files[0]) {
+    if (t.id === "profileAvatarInput" && t.files?.[0]) {
+      const file = t.files[0];
+      isUploadingPfp = true;
+      render();
       try {
-        activeUser.avatarDataUrl = await compressImage(target.files[0], 260);
-        persistAndSync("Updated profile photo");
+        let dataUrl = "";
+        try {
+          dataUrl = await compressAvatarFile(file, 180);
+        } catch {
+          dataUrl = await new Promise((res, rej) => {
+            const r = new FileReader();
+            r.onload = () => res(String(r.result || ""));
+            r.onerror = rej;
+            r.readAsDataURL(file);
+          });
+        }
+        me.avatarDataUrl = dataUrl;
+        me.updatedAt = Date.now();
+        saveLocalOnly();
+        if (cloudDocRef && syncMode === "cloud") {
+          await setDoc(cloudDocRef, { members: state.members, updatedAt: Date.now() }, { merge: true }).catch((err) => {
+            lastSyncError = err?.code || err?.message || "PFP sync issue";
+          });
+        }
+        notify("Profile photo updated");
       } catch {
-        const reader = new FileReader();
-        reader.onload = () => {
-          activeUser.avatarDataUrl = String(reader.result || "");
-          persistAndSync("Updated profile photo");
-        };
-        reader.readAsDataURL(target.files[0]);
+        window.alert("Could not read that image. Try another photo.");
+      } finally {
+        isUploadingPfp = false;
+        render();
       }
       return;
     }
 
-    if (target.hasAttribute("data-upload-qr") && target.files && target.files[0]) {
-      const debtId = target.getAttribute("data-upload-qr");
+    if (t.hasAttribute("data-upload-qr") && t.files?.[0]) {
+      const d = state.debts.find((x) => x.id === t.getAttribute("data-upload-qr"));
+      if (!d) return;
       const reader = new FileReader();
       reader.onload = () => {
-        const d = state.debts.find((x) => x.id === debtId);
-        if (d) {
-          d.fixedQrDataUrl = String(reader.result || "");
-          persistAndSync("Uploaded payment QR");
-        }
+        d.fixedQrDataUrl = String(reader.result || "");
+        d.updatedAt = Date.now();
+        persistAndSync("Uploaded payment QR");
       };
-      reader.readAsDataURL(target.files[0]);
+      reader.readAsDataURL(t.files[0]);
     }
   };
 
-  appRoot.addEventListener("click", appRoot._udharClickHandler);
-  appRoot.addEventListener("input", appRoot._udharInputHandler);
-  appRoot.addEventListener("change", appRoot._udharChangeHandler);
+  root.addEventListener("click", root._click);
+  root.addEventListener("input", root._input);
+  root.addEventListener("change", root._change);
 }
 
 initCloudSync();

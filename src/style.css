@@ -54,29 +54,17 @@ body {
   align-items: center;
   gap: 10px;
   cursor: pointer;
-  transition: color 0.2s ease, transform 0.2s ease;
-}
-
-.brand-mark:hover {
-  color: var(--accent-hover);
 }
 
 .brand-glyph {
   font-size: clamp(1.1rem, 2.5vw, 1.3rem);
   font-weight: 900;
   color: var(--accent);
-  transition: color 0.2s ease, transform 0.2s ease;
-}
-
-.brand-mark:hover .brand-glyph {
-  color: var(--accent-hover);
-  transform: translateY(-1px);
 }
 
 .brand-name {
   font-size: clamp(0.98rem, 2vw, 1.1rem);
   font-weight: 700;
-  letter-spacing: -0.01em;
 }
 
 .brand-meta {
@@ -84,16 +72,15 @@ body {
   color: var(--text-muted);
 }
 
-.header-controls {
+.header-controls,
+.desktop-nav {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .desktop-nav {
   display: none;
-  align-items: center;
-  gap: 6px;
 }
 
 @media (min-width: 680px) {
@@ -114,17 +101,12 @@ body {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, transform 0.15s ease;
 }
 
 .hamburger-btn:hover {
   background: var(--bg-surface);
   border-color: var(--accent);
   color: var(--accent-hover);
-}
-
-.hamburger-btn:active {
-  transform: scale(0.96);
 }
 
 .drawer-backdrop {
@@ -188,13 +170,11 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, transform 0.15s ease;
 }
 
 .drawer-link:hover,
 .nav-link:hover {
   background: var(--bg-surface);
-  border-color: var(--border);
   color: var(--accent-hover);
 }
 
@@ -222,8 +202,6 @@ body {
 .auth-title {
   font-size: clamp(1.35rem, 4vw, 1.7rem);
   font-weight: 800;
-  letter-spacing: -0.02em;
-  color: var(--text-primary);
 }
 
 .auth-subtitle {
@@ -251,11 +229,6 @@ body {
   font-weight: 600;
   cursor: pointer;
   margin-bottom: -1px;
-  transition: color 0.2s ease, border-color 0.2s ease;
-}
-
-.mode-btn:hover {
-  color: var(--text-primary);
 }
 
 .mode-btn.active {
@@ -287,13 +260,6 @@ select {
   color: var(--text-primary);
   font: inherit;
   font-size: clamp(0.88rem, 2vw, 0.96rem);
-  transition: border-color 0.2s ease, background-color 0.2s ease;
-}
-
-input:hover,
-select:hover {
-  border-color: var(--border-strong);
-  background: rgba(27, 34, 44, 0.45);
 }
 
 input:focus,
@@ -319,17 +285,17 @@ select:focus {
   justify-content: center;
   gap: 6px;
   text-decoration: none;
-  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, transform 0.15s ease;
 }
 
-.btn:hover {
+.btn:hover:not(:disabled) {
   background: var(--bg-surface);
   border-color: var(--accent-hover);
   color: var(--accent-hover);
 }
 
-.btn:active {
-  transform: scale(0.98);
+.btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .btn-primary {
@@ -339,7 +305,7 @@ select:focus {
   color: #ffffff;
 }
 
-.btn-primary:hover {
+.btn-primary:hover:not(:disabled) {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
   color: #ffffff;
@@ -350,7 +316,7 @@ select:focus {
   color: var(--text-secondary);
 }
 
-.btn-ghost:hover {
+.btn-ghost:hover:not(:disabled) {
   background: var(--bg-surface);
   color: var(--accent-hover);
 }
@@ -366,24 +332,12 @@ select:focus {
   color: #6ee7b7;
 }
 
-.btn-ok:hover {
-  background: rgba(16, 185, 129, 0.14);
-  color: #a7f3d0;
-}
-
 .otp-note {
   margin-top: 12px;
   padding-top: 10px;
   border-top: 1px dashed var(--border);
   font-size: clamp(0.78rem, 1.8vw, 0.85rem);
   color: var(--text-secondary);
-}
-
-.otp-code-chip {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-weight: 700;
-  color: var(--accent);
-  letter-spacing: 0.12em;
 }
 
 .auth-contact-block {
@@ -409,14 +363,10 @@ select:focus {
 .contact-links a {
   color: var(--text-secondary);
   text-decoration: none;
-  border-bottom: 1px solid transparent;
-  padding-bottom: 1px;
-  transition: color 0.2s ease, border-color 0.2s ease;
 }
 
 .contact-links a:hover {
   color: var(--accent-hover);
-  border-bottom-color: var(--accent-hover);
 }
 
 .summary-strip {
@@ -496,13 +446,6 @@ select:focus {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, transform 0.15s ease;
-}
-
-.chip:hover {
-  background: var(--bg-surface);
-  border-color: var(--accent-hover);
-  color: var(--accent-hover);
 }
 
 .chip.selected {
@@ -511,10 +454,12 @@ select:focus {
   color: #ffffff;
 }
 
-.chip.selected:hover {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
-  color: #ffffff;
+.portion-pill {
+  background: rgba(0, 0, 0, 0.28);
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
 }
 
 .debt-line {
@@ -601,25 +546,17 @@ select:focus {
   flex-shrink: 0;
 }
 
-.action-row {
+.action-row,
+.preset-row {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 10px;
 }
 
-@media (max-width: 480px) {
-  .grid-2,
-  .summary-strip {
-    grid-template-columns: 1fr;
-    flex-direction: column;
-  }
-}
-
 .preset-row {
-  display: flex;
-  flex-wrap: wrap;
   gap: 6px;
+  margin-top: 0;
   margin-bottom: 12px;
 }
 
@@ -634,7 +571,6 @@ select:focus {
   font-size: 0.78rem;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
 }
 
 .preset-pill:hover,
@@ -686,38 +622,14 @@ select:focus {
   gap: 10px;
 }
 
-@keyframes pulseDueOwe {
-  0%, 100% {
-    border-left-color: var(--accent);
-    background-color: rgba(236, 72, 153, 0.04);
-  }
-  50% {
-    border-left-color: #f9a8d4;
-    background-color: rgba(236, 72, 153, 0.11);
-  }
-}
-
-@keyframes pulseDueGet {
-  0%, 100% {
-    border-left-color: var(--ok);
-    background-color: rgba(16, 185, 129, 0.04);
-  }
-  50% {
-    border-left-color: #6ee7b7;
-    background-color: rgba(16, 185, 129, 0.10);
-  }
-}
-
 .debt-line.open-owe {
   border-left: 3px solid var(--accent);
   padding-left: 12px;
-  animation: pulseDueOwe 2.4s ease-in-out infinite;
 }
 
 .debt-line.open-get {
   border-left: 3px solid var(--ok);
   padding-left: 12px;
-  animation: pulseDueGet 2.4s ease-in-out infinite;
 }
 
 .debt-line.open-other {
@@ -725,10 +637,10 @@ select:focus {
   padding-left: 12px;
 }
 
-.portion-pill {
-  background: rgba(0, 0, 0, 0.28);
-  padding: 1px 6px;
-  border-radius: 999px;
-  font-size: 0.72rem;
-  font-weight: 800;
+@media (max-width: 480px) {
+  .grid-2,
+  .summary-strip {
+    grid-template-columns: 1fr;
+    flex-direction: column;
+  }
 }
