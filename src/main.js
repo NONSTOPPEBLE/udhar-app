@@ -1,3 +1,16 @@
+window.addEventListener("error", (ev) => {
+  const root = document.getElementById("app") || document.body;
+  if (root && !root.innerHTML.trim()) {
+    root.innerHTML = '<div style="padding:20px;font-family:sans-serif;color:#f8fafc;background:#121212;min-height:100vh;"><h3>Udhar Startup Error</h3><pre style="white-space:pre-wrap;color:#fda4af;">' + String(ev.message || ev.error || "Unknown error") + '</pre></div>';
+  }
+});
+window.addEventListener("unhandledrejection", (ev) => {
+  const root = document.getElementById("app") || document.body;
+  if (root && !root.innerHTML.trim()) {
+    root.innerHTML = '<div style="padding:20px;font-family:sans-serif;color:#f8fafc;background:#121212;min-height:100vh;"><h3>Udhar Async Error</h3><pre style="white-space:pre-wrap;color:#fda4af;">' + String(ev.reason?.message || ev.reason || "Promise rejected") + '</pre></div>';
+  }
+});
+
 import QRCode from "qrcode";
 import "./style.css";
 import { initializeApp } from "firebase/app";
