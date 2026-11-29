@@ -2864,3 +2864,130 @@ if (typeof window !== "undefined") {
     initRefinedUdharUi();
   }
 }
+
+
+function initMagpiePolishAndPfpFix() {
+  let style = document.getElementById("udharMagpiePolishStyle");
+  if (!style) {
+    style = document.createElement("style");
+    style.id = "udharMagpiePolishStyle";
+    style.textContent = `
+      .line-block, .card, .panel {
+        border-radius: 18px !important;
+        padding: 14px !important;
+      }
+      input, select, textarea {
+        border-radius: 12px !important;
+      }
+      button, .btn, .chip, .preset-pill {
+        border-radius: 12px !important;
+      }
+      .udhar-bottom-nav {
+        left: 14px !important;
+        right: 14px !important;
+        bottom: 12px !important;
+        border-radius: 22px !important;
+        grid-template-columns: repeat(4, 1fr) !important;
+        padding: 6px !important;
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22) !important;
+      }
+      .udhar-bnav-btn {
+        border-radius: 16px !important;
+        padding: 7px 6px !important;
+      }
+      .udhar-pfp-img {
+        width: 54px;
+        height: 54px;
+        border-radius: 999px;
+        object-fit: cover;
+        display: block;
+        border: 2px solid rgba(16, 185, 129, 0.45);
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  async function compressSquarePfp(file, size = 160, quality = 0.72) {
+    return new Promise((resolve, reject) => {
+      if (!file || !file.type || !file.type.startsWith("image/")) {
+        reject(new Error("Please choose a valid image file."));
+        return;
+      }
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("Could not read image file."));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error("Could not decode image."));
+        img.onload = () => {
+          const canvas = document.createElement("canvas");
+          canvas.width = size;
+          canvas.height = size;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) return reject(new Error("Canvas unavailable."));
+          const minSide = Math.min(img.width, img.height);
+          const sx = Math.max(0, Math.floor((img.width - minSide) / 2));
+          const sy = Math.max(0, Math.floor((img.height - minSide) / 2));
+          ctx.clearRect(0, 0, size, size);
+          ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+          resolve(canvas.toDataURL("image/jpeg", quality));
+        };
+        img.src = String(reader.result || "");
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function refreshPfpPreviews(dataUrl, memberId) {
+    if (!dataUrl || typeof dataUrl !== "string" || !dataUrl.startsWith("data:image/")) return;
+    document.querySelectorAll("img").forEach((img) => {
+      const alt = (img.getAttribute("alt") || "").toLowerCase();
+      if (alt.includes("avatar") || alt.includes("pfp") || alt.includes("profile") || img.classList.contains("udhar-pfp-img")) {
+        img.src = dataUrl;
+        img.classList.add("udhar-pfp-img");
+      }
+    });
+    if (memberId && typeof state !== "undefined" && Array.isArray(state.members)) {
+      state.members = state.members.map((m) => (m && m.id === memberId ? { ...m, avatarDataUrl: dataUrl, updatedAt: Date.now() } : m));
+    }
+  }
+
+  if (!window.__udharPfpChangeBound) {
+    window.__udharPfpChangeBound = true;
+    document.addEventListener("change", async (e) => {
+      const input = e.target instanceof HTMLInputElement ? e.target : null;
+      if (!input || input.type !== "file") return;
+      const file = input.files && input.files[0];
+      if (!file) return;
+
+      try {
+        const dataUrl = await compressSquarePfp(file, 160, 0.72);
+        const uid = state?.session?.userId;
+        refreshPfpPreviews(dataUrl, uid);
+
+        // Also update any profile avatar data attribute or hidden input if present
+        const hiddenOrAttr = document.querySelector("[data-avatar-url]");
+        if (hiddenOrAttr) hiddenOrAttr.setAttribute("data-avatar-url", dataUrl);
+
+        if (uid && Array.isArray(state?.members)) {
+          const updatedMember = state.members.find((m) => m && m.id === uid);
+          if (typeof saveState === "function") saveState();
+          else if (typeof saveLocalOnly === "function") saveLocalOnly();
+          if (updatedMember && typeof syncUserRecordsToFirestore === "function") {
+            syncUserRecordsToFirestore(updatedMember).catch(() => {});
+          }
+        }
+        if (typeof notify === "function") notify("Profile photo updated");
+      } catch (err) {
+        if (typeof window.alert === "function") window.alert(err?.message || "Failed to update profile photo.");
+      }
+    }, true);
+  }
+}
+
+if (typeof window !== "undefined") {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initMagpiePolishAndPfpFix, { once: true });
+  } else {
+    initMagpiePolishAndPfpFix();
+  }
+}
