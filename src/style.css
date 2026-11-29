@@ -675,3 +675,17 @@ select:focus {
 .history-item:last-child {
   border-bottom: none;
 }
+
+
+.subtle-notice {
+  margin-bottom: 14px;
+  padding: 9px 12px;
+  border-left: 3px solid var(--accent);
+  background: rgba(27, 34, 44, 0.72);
+  color: var(--text-secondary);
+  font-size: clamp(0.8rem, 1.8vw, 0.88rem);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}

@@ -64,6 +64,8 @@ let syncMode = "local";
 let unsubscribeCloud = null;
 let presenceTimer = null;
 let menuOpen = false;
+let subtleAlertText = "";
+let subtleAlertTimer = null;
 const qrCache = new Map();
 
 function enforceAdminEmail(members) {
@@ -332,6 +334,21 @@ function computeShares(items) {
   return { totals, breakdowns };
 }
 
+function triggerSubtleSplitNotice(message) {
+  subtleAlertText = message;
+  if (subtleAlertTimer) clearTimeout(subtleAlertTimer);
+  subtleAlertTimer = setTimeout(() => {
+    subtleAlertText = "";
+    render();
+  }, 5000);
+
+  if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
+    try {
+      new Notification("Udhar", { body: message, silent: true });
+    } catch {}
+  }
+}
+
 function createDebts() {
   const { title, payerId, dueDate, items } = localDraft;
   const { totals, breakdowns } = computeShares(items);
@@ -362,6 +379,7 @@ function createDebts() {
     return;
   }
 
+  triggerSubtleSplitNotice("Split created: " + ((title || "").trim() || "Shared Bill") + " (" + created + " share" + (created > 1 ? "s" : "") + ")");
   localDraft = makeEmptyDraft(state.members);
   saveUserDraft();
   state.activeTab = "dues";
@@ -612,6 +630,7 @@ function render() {
     </aside>
 
     <main class="flow-wrap">
+      ${subtleAlertText ? '<div class="subtle-notice"><span>' + subtleAlertText + '</span><button type="button" class="btn btn-ghost btn-sm" id="dismissNoticeBtn">\u2715</button></div>' : ""}
           <div class="stat-value owe">\u20B9${round2(myOwe)}</div>
         </div>
         <div class="stat-item" style="text-align:right;">
