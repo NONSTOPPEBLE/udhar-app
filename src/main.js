@@ -133,6 +133,72 @@ let isUploadingPfp = false;
 let subtleAlertText = "";
 let subtleAlertTimer = null;
 const qrCache = new Map();
+const SEEN_ALERTS_PREFIX = "udhar_seen_alerts_v1_";
+
+function getSeenAlertKeys(uid) {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(SEEN_ALERTS_PREFIX + (uid || "guest")) || "[]"));
+  } catch {
+    return new Set();
+  }
+}
+
+function markAlertKeysSeen(uid, keys = []) {
+  const seen = getSeenAlertKeys(uid);
+  for (const k of keys) seen.add(k);
+  localStorage.setItem(SEEN_ALERTS_PREFIX + (uid || "guest"), JSON.stringify(Array.from(seen).slice(-150)));
+}
+
+function getUserUnreadAlerts(uid) {
+  if (!uid) return [];
+  const seen = getSeenAlertKeys(uid);
+  const alerts = [];
+
+  for (const d of state.debts) {
+    if (!d?.id) continue;
+    const isDebtor = d.debtorId === uid && d.payerId !== uid;
+    const isPayer = d.payerId === uid && d.debtorId !== uid;
+    if (!isDebtor && !isPayer) continue;
+
+    if (isDebtor && d.status === "pending") {
+      const key = `new:${d.id}`;
+      if (!seen.has(key)) {
+        alerts.push({
+          key,
+          debtId: d.id,
+          text: `New split "${d.title}": you owe ${getMemberName(d.payerId)} \u20B9${d.amount}`,
+        });
+      }
+    } else if (isPayer && d.status === "cash_requested") {
+      const key = `cash:${d.id}`;
+      if (!seen.has(key)) {
+        alerts.push({
+          key,
+          debtId: d.id,
+          text: `${getMemberName(d.debtorId)} requested cash settlement of \u20B9${d.amount} for "${d.title}"`,
+        });
+      }
+    } else if ((isDebtor || isPayer) && d.status === "settled") {
+      const key = `settled:${d.id}`;
+      if (!seen.has(key)) {
+        const other = isDebtor ? getMemberName(d.payerId) : getMemberName(d.debtorId);
+        alerts.push({
+          key,
+          debtId: d.id,
+          text: `Settled \u20B9${d.amount} with ${other} ("${d.title}")`,
+        });
+      }
+    }
+  }
+  return alerts;
+}
+
+function pushSystemNotificationIfAllowed(title, body) {
+  if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+  try {
+    new Notification(title, { body, icon: "/udhar-app/icon-192.png" });
+  } catch {}
+}
 
 const saveLocalOnly = () => localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
 const saveUserDraft = () => localStorage.setItem(DRAFT_PREFIX + (state.session.userId || "guest"), JSON.stringify(localDraft));
@@ -257,6 +323,12 @@ function initCloudSync() {
           JSON.stringify(state.members) !== prevMembersJson ||
           JSON.stringify(state.debts) !== prevDebtsJson
         ) {
+          if (state.session.loggedIn && state.session.userId) {
+            const unread = getUserUnreadAlerts(state.session.userId);
+            if (unread.length) {
+              pushSystemNotificationIfAllowed("Udhar Update", unread[0].text);
+            }
+          }
           render();
         }
       },
@@ -448,8 +520,10 @@ function createDebts() {
     if (m.id === payerId) continue;
     const amt = totals[m.id] || 0;
     if (amt <= 0) continue;
+    const newDebtId = "d_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6);
+    if (state.session.userId) markAlertKeysSeen(state.session.userId, [`new:${newDebtId}`]);
     state.debts.unshift({
-      id: "d_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+      id: newDebtId,
       title: (title || "").trim() || "Shared Bill",
       payerId,
       debtorId: m.id,
@@ -756,7 +830,10 @@ function renderProfileTab(user) {
         <label for="profilePasswordInput">Password</label>
         <input id="profilePasswordInput" type="text" value="${user.password || defaultPasswordFromEmail(user.email)}" />
       </div>
-      <button type="button" class="btn btn-primary" id="saveProfileBtn">Save Profile</button>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button type="button" class="btn btn-primary" id="saveProfileBtn" style="flex:1;">Save Profile</button>
+        <button type="button" class="btn" id="enableNotifBtn">Enable Alerts</button>
+      </div>
     </div>
 
     <div class="line-block" style="margin-top:18px;">
@@ -951,7 +1028,25 @@ function render() {
     </aside>
 
     <main class="flow-wrap">
-      ${subtleAlertText ? `<div class="subtle-notice"><span>${subtleAlertText}</span><button type="button" class="btn btn-ghost btn-sm" id="dismissNoticeBtn">✕</button></div>` : ""}
+      ${(() => {
+    const myAlerts = getUserUnreadAlerts(activeUser.id);
+    const alertBanner = myAlerts.length
+      ? `<div class="subtle-notice" style="border-left-color:var(--ok);">
+          <div>
+            <div style="font-size:0.74rem; font-weight:700; color:var(--ok); text-transform:uppercase; letter-spacing:0.04em;">Personal Alert (${myAlerts.length})</div>
+            <div>${myAlerts[0].text}</div>
+          </div>
+          <div style="display:flex; gap:6px; flex-shrink:0;">
+            <button type="button" class="btn btn-sm" id="openMyAlertBtn">View</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="dismissUserAlertsBtn">✕</button>
+          </div>
+        </div>`
+      : "";
+    const toastBanner = subtleAlertText
+      ? `<div class="subtle-notice"><span>${subtleAlertText}</span><button type="button" class="btn btn-ghost btn-sm" id="dismissNoticeBtn">✕</button></div>`
+      : "";
+    return alertBanner + toastBanner;
+  })()}
       <div class="summary-strip">
         <div class="stat-item"><div class="stat-label">You Owe</div><div class="stat-value owe">\u20B9${round2(myOwe)}</div></div>
         <div class="stat-item" style="text-align:right;"><div class="stat-label">Owed to You</div><div class="stat-value get">\u20B9${round2(owedToMe)}</div></div>
@@ -1103,6 +1198,31 @@ function bindMainEvents(activeUser) {
       return render();
     }
 
+    if (t.closest("#dismissUserAlertsBtn")) {
+      const myAlerts = getUserUnreadAlerts(me.id);
+      markAlertKeysSeen(me.id, myAlerts.map((a) => a.key));
+      return render();
+    }
+
+    if (t.closest("#openMyAlertBtn")) {
+      const myAlerts = getUserUnreadAlerts(me.id);
+      markAlertKeysSeen(me.id, myAlerts.map((a) => a.key));
+      state.activeTab = "dues";
+      saveLocalOnly();
+      return render();
+    }
+
+    if (t.closest("#enableNotifBtn")) {
+      if (typeof Notification === "undefined") {
+        return window.alert("System notifications are not supported in this browser.");
+      }
+      Notification.requestPermission().then((perm) => {
+        notify(perm === "granted" ? "Personal split alerts enabled" : "Notification permission dismissed");
+        render();
+      });
+      return;
+    }
+
     const preset = t.closest("[data-preset-title]");
     if (preset) {
       localDraft.title = preset.getAttribute("data-preset-title") || "";
@@ -1182,6 +1302,7 @@ function bindMainEvents(activeUser) {
       if (d) {
         d.status = "cash_requested";
         d.updatedAt = Date.now();
+        markAlertKeysSeen(me.id, [`cash:${d.id}`, `new:${d.id}`]);
         persistAndSync("Cash payment requested");
       }
       return;
