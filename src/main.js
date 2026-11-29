@@ -87,7 +87,6 @@ const defaultState = {
   },
   activeTab: "split",
   groupCode: "hostel-circle",
-  inviteCodes: [],
   members: defaultMembers,
   debts: [],
 };
@@ -154,6 +153,18 @@ function round2(n) {
   return Math.round((Number(n) || 0) * 100) / 100;
 }
 
+function defaultPasswordFromEmail(email) {
+  const clean = String(email || "").trim().toLowerCase();
+  const prefix = clean.split("@")[0] || "";
+  return prefix.replace(/[^a-z0-9._-]/g, "") || "udhar123";
+}
+
+function getMemberPassword(member) {
+  const saved = String(member?.password || "").trim();
+  if (saved) return saved;
+  return defaultPasswordFromEmail(member?.email || member?.userId || "");
+}
+
 function sanitizeHandle(raw) {
   return String(raw || "")
     .toLowerCase()
@@ -196,7 +207,6 @@ function loadState() {
       ...structuredClone(defaultState),
       ...parsed,
       session: { ...structuredClone(defaultState.session), ...(parsed.session || {}) },
-      inviteCodes: Array.isArray(parsed.inviteCodes) ? parsed.inviteCodes : [],
       members: enforceAdminEmail(
         Array.isArray(parsed.members) && parsed.members.length ? parsed.members : structuredClone(defaultMembers)
       ),
@@ -232,7 +242,6 @@ function saveState() {
   if (cloudDocRef && syncMode === "cloud") {
     const payload = {
       groupCode: state.groupCode || "hostel-circle",
-      inviteCodes: state.inviteCodes,
       members: state.members,
       debts: state.debts,
       updatedAt: Date.now(),
@@ -633,95 +642,16 @@ function renderAuthContactBlock() {
 
 function renderAuthScreen() {
   const s = state.session;
-
-  if (s.stage === "otp") {
-    return `
-      <div class="auth-flow">
-        <div class="auth-panel">
-          <div class="auth-title">Verify Email OTP</div>
-          <div class="auth-subtitle">Enter the 6-digit verification code sent to <b>${s.pendingEmail}</b>.</div>
-
-          <div class="field-group">
-            <label for="otpInput">6-Digit OTP</label>
-            <input id="otpInput" type="text" inputmode="numeric" maxlength="6" placeholder="000000" style="letter-spacing:0.18em; font-weight:700;" />
-          </div>
-
-          <button type="button" class="btn btn-primary" id="verifyOtpBtn">Verify & Continue</button>
-
-          <div class="otp-note">
-            Demo OTP dispatch code: <span class="otp-code-chip">${issuedOtpCode}</span>
-            <button type="button" class="btn btn-ghost btn-sm" id="resendOtpBtn" style="margin-left:8px;">Resend OTP</button>
-          </div>
-
-          <div style="margin-top:12px;">
-            <button type="button" class="btn btn-ghost btn-sm" id="backToLoginBtn">Use Different Email</button>
-          </div>
-
-          ${renderAuthContactBlock()}
-        </div>
-      </div>
-    `;
-  }
-
-  if (s.stage === "invite") {
-    return `
-      <div class="auth-flow">
-        <div class="auth-panel">
-          <div class="auth-title">Group Invite Code</div>
-          <div class="auth-subtitle">Verified <b>${s.pendingEmail}</b>. Enter the invite code provided by the Admin.</div>
-
-          <div class="field-group">
-            <label for="inviteCodeInput">Admin Invite Code</label>
-            <input id="inviteCodeInput" type="text" maxlength="10" placeholder="Enter 6-character code" style="text-transform:uppercase; letter-spacing:0.12em; font-weight:700;" />
-          </div>
-
-          <button type="button" class="btn btn-primary" id="submitInviteBtn">Join Group</button>
-
-          <div style="margin-top:12px;">
-            <button type="button" class="btn btn-ghost btn-sm" id="backToLoginBtn">Cancel</button>
-          </div>
-
-          ${renderAuthContactBlock()}
-        </div>
-      </div>
-    `;
-  }
-
-  if (s.stage === "username") {
-    return `
-      <div class="auth-flow">
-        <div class="auth-panel">
-          <div class="auth-title">Create Your @userId</div>
-          <div class="auth-subtitle">Choose a unique username so no two accounts collide.</div>
-
-          <div class="field-group">
-            <label for="setupNameInput">Full Name</label>
-            <input id="setupNameInput" type="text" value="${s.pendingName || ""}" placeholder="Your name" />
-          </div>
-
-          <div class="field-group">
-            <label for="setupHandleInput">Unique @userId</label>
-            <input id="setupHandleInput" type="text" placeholder="e.g. rohan.patel" style="text-transform:lowercase;" />
-          </div>
-
-          <button type="button" class="btn btn-primary" id="completeAccountBtn">Complete Account Setup</button>
-
-          ${renderAuthContactBlock()}
-        </div>
-      </div>
-    `;
-  }
-
   const isAdminTab = s.pendingRole === "admin";
 
   return `
     <div class="auth-flow">
       <div class="auth-panel">
         <div class="auth-title">Udhar</div>
-        <div class="auth-subtitle">Sign in or create an account with email OTP verification.${lastSyncError ? '<div style="margin-top:6px; color:#f9a8d4; font-size:0.78rem;">Sync status: ' + lastSyncError + '</div>' : ''}</div>
+        <div class="auth-subtitle">Sign in or create your account with email, username &amp; password.${lastSyncError ? '<div style="margin-top:6px; color:#f9a8d4; font-size:0.78rem;">Sync status: ' + lastSyncError + '</div>' : ''}</div>
 
         <div class="mode-bar">
-          <button type="button" class="mode-btn ${!isAdminTab ? "active" : ""}" data-role-mode="member">User Sign In / Sign Up</button>
+          <button type="button" class="mode-btn ${!isAdminTab ? "active" : ""}" data-role-mode="member">Member Sign In / Join</button>
           <button type="button" class="mode-btn ${isAdminTab ? "active" : ""}" data-role-mode="admin">Admin Sign In</button>
         </div>
 
@@ -730,20 +660,28 @@ function renderAuthScreen() {
             ? `
               <div class="field-group">
                 <label for="authEmailInput">Email Address</label>
-                <input id="authEmailInput" type="email" value="${s.pendingEmail || ""}" placeholder="name@example.com" />
+                <input id="authEmailInput" type="email" value="${s.pendingEmail || ""}" placeholder="vatsalpro28@gmail.com" autocomplete="email" />
               </div>
 
               <div class="field-group">
-                <label for="authNameInput">Display Name (for new sign-up)</label>
-                <input id="authNameInput" type="text" value="${s.pendingName || ""}" placeholder="Your name" />
+                <label for="authHandleInput">Username (@userId)</label>
+                <input id="authHandleInput" type="text" value="${s.pendingName || ""}" placeholder="e.g. vatsalpro28" style="text-transform:lowercase;" autocomplete="username" />
               </div>
 
-              <button type="button" class="btn btn-primary" id="sendOtpBtn">Send Email OTP</button>
+              <div class="field-group">
+                <label for="authPasswordInput">Password</label>
+                <input id="authPasswordInput" type="password" placeholder="Default: email before @ (e.g. vatsalpro28)" autocomplete="current-password" />
+              </div>
+
+              <button type="button" class="btn btn-primary" id="memberLoginBtn">Continue to Udhar</button>
+              <div class="otp-note">
+                Default password is your email ID before <b>@</b> (for example, <code>vatsalpro28@gmail.com</code> → <code>vatsalpro28</code>).
+              </div>
             `
             : `
               <div class="field-group">
                 <label for="adminEmailInput">Admin Email</label>
-                <input id="adminEmailInput" type="email" value="${s.pendingEmail || ""}" placeholder="admin@example.com" />
+                <input id="adminEmailInput" type="email" value="${s.pendingEmail || ADMIN_EMAIL}" placeholder="${ADMIN_EMAIL}" />
               </div>
 
               <div class="field-group">
@@ -1243,6 +1181,11 @@ function renderProfileTab(user) {
         <input id="profileUpiInput" type="text" value="${user.upiId || ""}" placeholder="username@bank" />
       </div>
 
+      <div class="field-group">
+        <label for="profilePasswordInput">Account Password</label>
+        <input id="profilePasswordInput" type="text" value="${getMemberPassword(user)}" placeholder="Default: email prefix before @" />
+      </div>
+
       <button type="button" class="btn btn-primary" id="saveProfileBtn">Save Profile</button>
     </div>
     ${renderProfileGraphs(user.id)}
@@ -1311,28 +1254,6 @@ function renderSettingsTab(activeUser, isAdmin) {
         isAdmin
           ? `
             <div class="section-bar">
-              <h2>Invite Codes</h2>
-              <span>${state.inviteCodes.length} available</span>
-            </div>
-            <div class="line-block">
-              <button type="button" class="btn btn-primary btn-sm" id="genInviteBtn" style="width:auto;">Generate Random Code</button>
-              <div class="chips" style="margin-top:10px;">
-                ${state.inviteCodes
-                  .map(
-                    (c) =>
-                      '<span class="chip" style="font-family:monospace;">' +
-                      c.code +
-                      '<button type="button" class="btn-ghost" style="border:none; padding:0 4px; cursor:pointer;" data-copy-inv="' +
-                      c.code +
-                      '">Copy</button><button type="button" class="btn-ghost" style="border:none; padding:0 2px; cursor:pointer;" data-del-inv="' +
-                      c.code +
-                      '">\u00D7</button></span>'
-                  )
-                  .join("")}
-              </div>
-            </div>
-
-            <div class="section-bar">
               <h2>Admin Security & Room Sync</h2>
               <span>${syncMode === "cloud" ? (lastSyncError ? "Sync Issue: " + lastSyncError : "Cloud Live") : "Local Only"}${lastSyncError ? " (" + lastSyncError + ")" : ""}</span>
             </div>
@@ -1377,76 +1298,38 @@ function bindAuthEvents() {
     });
   });
 
-  document.getElementById("sendOtpBtn")?.addEventListener("click", () => {
+  document.getElementById("memberLoginBtn")?.addEventListener("click", async () => {
+    const btn = document.getElementById("memberLoginBtn");
     const email = (document.getElementById("authEmailInput")?.value || "").trim().toLowerCase();
-    const name = (document.getElementById("authNameInput")?.value || "").trim();
+    const rawHandle = (document.getElementById("authHandleInput")?.value || "").trim();
+    const rawPassword = (document.getElementById("authPasswordInput")?.value || "").trim();
+
     if (!email || !email.includes("@")) {
       window.alert("Enter a valid email address.");
       return;
     }
-    issuedOtpCode = generateSixDigitOtp();
-    state.session.pendingEmail = email;
-    state.session.pendingName = name;
-    state.session.stage = "otp";
-    saveLocalOnly();
-    render();
-  });
 
-  document.getElementById("resendOtpBtn")?.addEventListener("click", () => {
-    issuedOtpCode = generateSixDigitOtp();
-    render();
-  });
+    const defaultPwd = defaultPasswordFromEmail(email);
+    const handle = sanitizeHandle(rawHandle || defaultPwd);
+    const password = rawPassword || defaultPwd;
 
-  document.getElementById("verifyOtpBtn")?.addEventListener("click", () => {
-    const entered = (document.getElementById("otpInput")?.value || "").trim();
-    if (!entered || entered !== issuedOtpCode) {
-      window.alert("OTP does not match. Check the 6-digit code and try again.");
-      return;
-    }
-
-    const email = state.session.pendingEmail;
-    const existing = state.members.find((m) => (m.email || "").toLowerCase() === email);
-
-    if (existing && existing.approved) {
-      if (existing.role === "admin" && !verifyAdminPin("Enter 4-digit Admin PIN for " + ADMIN_EMAIL + ":")) {
-        return;
-      }
-      state.session.loggedIn = true;
-      state.session.userId = existing.id;
-      state.session.role = existing.role || "member";
-      state.session.stage = existing.userId ? "auth" : "username";
-      localDraft = loadUserDraft(existing.id, state.members);
-      saveLocalOnly();
-      render();
-    } else {
-      state.session.stage = "invite";
-      saveLocalOnly();
-      render();
-    }
-  });
-
-  document.getElementById("submitInviteBtn")?.addEventListener("click", async () => {
-    const btn = document.getElementById("submitInviteBtn");
-    const rawCode = (document.getElementById("inviteCodeInput")?.value || "").trim().toUpperCase();
-    if (!rawCode) {
-      window.alert("Enter an invite code.");
+    if (!handle || handle.length < 2) {
+      window.alert("Enter a valid username (at least 2 characters).");
       return;
     }
 
     if (btn) {
       btn.disabled = true;
-      btn.textContent = "Joining...";
+      btn.textContent = "Signing in...";
     }
 
     try {
+      // Pull latest cloud members before checking credentials so other phones stay in sync
       if (cloudDocRef && syncMode === "cloud") {
         try {
           const snap = await getDoc(cloudDocRef);
           if (snap.exists()) {
             const remote = snap.data() || {};
-            if (Array.isArray(remote.inviteCodes)) {
-              state.inviteCodes = mergeInviteCodes(state.inviteCodes, remote.inviteCodes);
-            }
             if (Array.isArray(remote.members) && remote.members.length) {
               state.members = enforceAdminEmail(mergeById(state.members, remote.members, "id"));
             }
@@ -1455,83 +1338,86 @@ function bindAuthEvents() {
             }
           }
         } catch (err) {
-          lastSyncError = err?.code || err?.message || "Cloud read issue";
+          lastSyncError = err?.code || err?.message || "Sync check warning";
         }
       }
 
-      const idx = state.inviteCodes.findIndex(
-        (c) => String(typeof c === "string" ? c : c?.code || "").trim().toUpperCase() === rawCode
+      // Match existing account by email or @username
+      let member = state.members.find(
+        (m) =>
+          ((m.email || "").trim().toLowerCase() === email) ||
+          (sanitizeHandle(m.userId) === handle && !(m.email || "").trim())
       );
 
-      const allowedFallback = rawCode === "UDHAR2026" || rawCode === String(state.groupCode || "").toUpperCase();
+      if (member) {
+        const expectedPwd = getMemberPassword(member);
+        if (password !== expectedPwd) {
+          window.alert("Incorrect password. Default password is your email prefix before @.");
+          return;
+        }
+        if (member.role === "admin" && !verifyAdminPin("Enter 4-digit Admin PIN for " + ADMIN_EMAIL + ":")) {
+          return;
+        }
 
-      if (idx === -1 && !allowedFallback) {
-        window.alert("Invalid invite code.");
-        return;
-      }
+        // Update missing email/password/handle if they were added manually by admin earlier
+        const nextHandle = !isUserIdTaken(handle, member.id) ? handle : member.userId;
+        member = {
+          ...member,
+          email: member.email || email,
+          userId: nextHandle || handle,
+          password: member.password || password,
+          updatedAt: Date.now(),
+        };
+        state.members = state.members.map((m) => (m.id === member.id ? member : m));
+      } else {
+        if (isUserIdTaken(handle)) {
+          window.alert("@" + handle + " is already taken by another member. Pick a different username.");
+          return;
+        }
+        const displayName = rawHandle
+          ? rawHandle.replace(/^@+/, "").trim()
+          : defaultPwd.charAt(0).toUpperCase() + defaultPwd.slice(1);
 
-      if (idx !== -1) {
-        state.inviteCodes.splice(idx, 1);
-      }
-
-      const email = state.session.pendingEmail || "";
-      const defaultName = state.session.pendingName || (email ? email.split("@")[0] : "Member");
-      const newId = "u_" + Date.now().toString(36);
-
-      state.members.push({
-        id: newId,
-        userId: "",
-        name: defaultName,
-        email,
-        role: "member",
-        approved: true,
+        member = {
+          id: "u_" + Date.now().toString(36),
+          userId: handle,
+          name: displayName,
+          email,
+          password,
+          role: email === ADMIN_EMAIL ? "admin" : "member",
+          approved: true,
+          password: handle,
         upiId: "",
         avatarDataUrl: "",
         updatedAt: Date.now(),
-      });
+        };
+        state.members.push(member);
+      }
 
-      state.session.userId = newId;
-      state.session.role = "member";
-      state.session.pendingName = defaultName;
-      state.session.stage = "username";
-      localDraft = loadUserDraft(newId, state.members);
+      state.session = {
+        loggedIn: true,
+        userId: member.id,
+        role: member.role || "member",
+        stage: "auth",
+        pendingEmail: email,
+        pendingName: handle,
+        pendingAvatarUrl: "",
+        pendingRole: member.role || "member",
+      };
+      localDraft = loadUserDraft(member.id, state.members);
+      touchPresence();
       saveState();
       render();
     } finally {
-      const b = document.getElementById("submitInviteBtn");
+      const b = document.getElementById("memberLoginBtn");
       if (b) {
         b.disabled = false;
-        b.textContent = "Join Group";
+        b.textContent = "Continue to Udhar";
       }
     }
   });
 
-  document.getElementById("completeAccountBtn")?.addEventListener("click", () => {
-    const fullName = (document.getElementById("setupNameInput")?.value || "").trim();
-    const handle = normalizeUserId(document.getElementById("setupHandleInput")?.value || "");
-
-    if (!fullName) {
-      window.alert("Enter your name.");
-      return;
-    }
-    if (handle.length < 3) {
-      window.alert("@userId must be at least 3 characters.");
-      return;
-    }
-    if (isUserIdTaken(handle, state.session.userId)) {
-      window.alert("@" + handle + " is already taken. Choose another @userId.");
-      return;
-    }
-
-    state.members = state.members.map((m) => (m.id === state.session.userId ? { ...m, name: fullName, userId: handle } : m));
-    state.session.loggedIn = true;
-    state.session.stage = "auth";
-    touchPresence();
-    saveState();
-    render();
-  });
-
-  document.getElementById("adminSignInBtn")?.addEventListener("click", () => {
+  document.getElementById("adminSignInBtn")?.addEventListener("click", async () => {
     const email = (document.getElementById("adminEmailInput")?.value || "").trim().toLowerCase();
     const pin = (document.getElementById("adminPinInput")?.value || "").trim();
     if (email !== ADMIN_EMAIL) {
@@ -1542,6 +1428,22 @@ function bindAuthEvents() {
       window.alert("Incorrect Admin PIN.");
       return;
     }
+
+    if (cloudDocRef && syncMode === "cloud") {
+      try {
+        const snap = await getDoc(cloudDocRef);
+        if (snap.exists()) {
+          const remote = snap.data() || {};
+          if (Array.isArray(remote.members) && remote.members.length) {
+            state.members = enforceAdminEmail(mergeById(state.members, remote.members, "id"));
+          }
+          if (Array.isArray(remote.debts)) {
+            state.debts = mergeById(state.debts, remote.debts, "id");
+          }
+        }
+      } catch {}
+    }
+
     sessionStorage.setItem(ADMIN_UNLOCK_KEY, "1");
     state.members = enforceAdminEmail(state.members);
     const adminMember = state.members.find((m) => m.role === "admin");
@@ -1559,12 +1461,6 @@ function bindAuthEvents() {
     localDraft = loadUserDraft(adminMember.id, state.members);
     touchPresence();
     saveState();
-    render();
-  });
-
-  document.getElementById("backToLoginBtn")?.addEventListener("click", () => {
-    state.session.stage = "auth";
-    saveLocalOnly();
     render();
   });
 }
@@ -1806,8 +1702,13 @@ function bindMainEvents(activeUser, isAdmin) {
         }
         activeUser.userId = handleVal;
       }
+      const pwdVal = (document.getElementById("profilePasswordInput")?.value || "").trim();
       activeUser.upiId = upiVal;
-      persistAndSync("Updated profile & UPI ID");
+      if (pwdVal) {
+        activeUser.password = pwdVal;
+      }
+      activeUser.updatedAt = Date.now();
+      persistAndSync("Updated profile, UPI ID & password");
       return;
     }
 
