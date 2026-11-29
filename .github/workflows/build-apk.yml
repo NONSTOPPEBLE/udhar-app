@@ -21,7 +21,7 @@ jobs:
         with:
           node-version: 20
 
-      - name: Install Java 17
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -32,7 +32,8 @@ jobs:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           mkdir -p android-signing
-          echo "$KEYSTORE_B64" | base64 -d > android-signing/udhar-release.keystore
+          echo "$KEYSTORE_B64" | tr -d ' \n\r' | base64 -d > android-signing/udhar-release.keystore
+          ls -lh android-signing/udhar-release.keystore
 
       - name: Install Bubblewrap CLI
         run: npm install -g @bubblewrap/cli
@@ -41,9 +42,11 @@ jobs:
         env:
           STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_HOME: /tmp/android-sdk
         run: |
-          mkdir -p apk-build && cd apk-build
-          bubblewrap init --manifest=https://nonstoppeble.github.io/udhar-app/manifest.webmanifest --yes || true
+          mkdir -p /tmp/android-sdk apk-build
+          cd apk-build
+
           cat << 'TWEAK' > twa-manifest.json
           {
             "packageId": "com.nonstoppeble.udhar",
@@ -77,13 +80,16 @@ jobs:
             "fullScopeUrl": "https://nonstoppeble.github.io/udhar-app/"
           }
           TWEAK
-          yes | bubblewrap update --skipPwaValidation || true
-          printf "%s\n%s\n" "$STORE_PASS" "$STORE_PASS" | bubblewrap build --skipPwaValidation
+
+          yes | bubblewrap update --skipPwaValidation --jdkPath="$JAVA_HOME" --androidSdkPath="/tmp/android-sdk" || true
+          yes | bubblewrap build --skipPwaValidation --jdkPath="$JAVA_HOME" --androidSdkPath="/tmp/android-sdk"
 
       - name: Package APK + SHA-256 checksum
         run: |
           mkdir -p apk-out
+          find apk-build -name "*.apk" -print
           APK_PATH=$(find apk-build -name "*.apk" | head -n 1)
+          test -n "$APK_PATH"
           cp "$APK_PATH" apk-out/Udhar-signed.apk
           sha256sum apk-out/Udhar-signed.apk > apk-out/Udhar-signed.apk.sha256
           cat apk-out/Udhar-signed.apk.sha256
