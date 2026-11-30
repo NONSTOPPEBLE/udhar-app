@@ -83,19 +83,20 @@ const defaultPasswordFromEmail = (email) => {
 };
 
 function getLocalPfpKey(member) {
-  const idPart = String(member?.id || "").trim();
   const emailPart = String(member?.email || "").trim().toLowerCase();
-  return LOCAL_PFP_PREFIX + (idPart || emailPart || "guest");
+  const idPart = String(member?.id || "").trim();
+  return LOCAL_PFP_PREFIX + (emailPart || idPart || "guest");
 }
 
 function loadLocalPfpForMember(member) {
   try {
     if (!member) return "";
-    const direct = localStorage.getItem(getLocalPfpKey(member));
-    if (direct && direct.startsWith("data:image/")) return direct;
-    if (member.email) {
-      const byEmail = localStorage.getItem(LOCAL_PFP_PREFIX + member.email.trim().toLowerCase());
-      if (byEmail && byEmail.startsWith("data:image/")) return byEmail;
+    const keys = [];
+    if (member.email) keys.push(LOCAL_PFP_PREFIX + String(member.email).trim().toLowerCase());
+    if (member.id) keys.push(LOCAL_PFP_PREFIX + String(member.id).trim());
+    for (const k of keys) {
+      const val = localStorage.getItem(k);
+      if (val && val.startsWith("data:image/")) return val;
     }
   } catch {}
   return "";
@@ -104,17 +105,13 @@ function loadLocalPfpForMember(member) {
 function saveLocalPfpForMember(member, dataUrl) {
   try {
     if (!member) return;
-    const key = getLocalPfpKey(member);
-    if (dataUrl && dataUrl.startsWith("data:image/")) {
-      localStorage.setItem(key, dataUrl);
-      if (member.email) {
-        localStorage.setItem(LOCAL_PFP_PREFIX + member.email.trim().toLowerCase(), dataUrl);
-      }
-    } else {
-      localStorage.removeItem(key);
-      if (member.email) {
-        localStorage.removeItem(LOCAL_PFP_PREFIX + member.email.trim().toLowerCase());
-      }
+    const keys = [];
+    if (member.email) keys.push(LOCAL_PFP_PREFIX + String(member.email).trim().toLowerCase());
+    if (member.id) keys.push(LOCAL_PFP_PREFIX + String(member.id).trim());
+    const valid = typeof dataUrl === "string" && dataUrl.startsWith("data:image/");
+    for (const k of keys) {
+      if (valid) localStorage.setItem(k, dataUrl);
+      else localStorage.removeItem(k);
     }
   } catch {}
 }
@@ -1715,8 +1712,13 @@ function bindMainEvents(activeUser) {
     }
 
     if (t.closest("#signOutBtn")) {
+      const wasDemo = Boolean(state.session?.isDemo);
       sessionStorage.removeItem(ADMIN_UNLOCK_KEY);
       menuOpen = false;
+      if (wasDemo) {
+        state = loadState();
+        localDraft = loadUserDraft(state.session.userId, state.members);
+      }
       state.session = { ...defaultState.session };
       saveLocalOnly();
       return render();
