@@ -1,17 +1,19 @@
-# Udhar Ledger (`udhar-app`)
+# Udhar Ledger (udhar-app)
 
-A lightweight, ₹0-cost itemized expense and debt tracker built with Vite and Vanilla JS, hosted via GitHub Pages.
+A glassmorphic, local-first group expense splitter and UPI settlement ledger built with Vanilla JS, Vite, and Firebase Firestore, deployed via GitHub Pages and packaged as an Android TWA/PWA.
 
-- **Live App:** https://nonstoppeble.github.io/udhar-app/
-- **Author:** NONSTOPPEBLE
+- Live Web App: [https://nonstoppeble.github.io/udhar-app/](https://nonstoppeble.github.io/udhar-app/)
+- Author: Vatsal Gavit (@NONSTOPPEBLE)
 
-## Features
-- Flexible itemized bill splitting (per-item quantity, price, and custom participant selection).
-- Automated per-member debt calculation with due dates.
-- Fixed-amount QR image upload and QR/Cash settlement tracking (`Unpaid` → `Pending Check` → `Settled`).
-- Local-first `localStorage` + JSON export/import, with optional Firebase Firestore room sync.
+## Key Features
+- Itemized portion splitting with per-person quantity multipliers (1x-5x) and live split bars.
+- Automated UPI payment links and QR generation (qrcode) with Pending, Cash Requested, and Settled states.
+- Admin room (hostel-circle) gated by invitation codes and a 4-digit Admin PIN.
+- Local-first localStorage persistence with real-time Firestore sync and JSON backup export.
+- Local-only profile photos compressed in-browser and stored in localStorage (never uploaded to Firestore).
+- Dark and Light modes, subtle translucent header, solid inputs, and smooth SVG activity chart.
 
 ## Local Development
-```bash
 npm install
 npm run dev
+npm run build
