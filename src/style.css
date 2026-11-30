@@ -12,15 +12,17 @@
   --accent-hover: #c084fc;
   --ok: #10b981;
   --owe: #ef4444;
+  --input-bg: #1a1f2c;
+  --input-border: #475569;
   --glass-shadow: 0 12px 32px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
 html[data-theme="light"],
 body[data-theme="light"] {
   --bg-canvas: #eef2f7;
-  --glass-bg: rgba(255, 255, 255, 0.68);
-  --glass-bg-strong: rgba(255, 255, 255, 0.86);
-  --glass-border: rgba(15, 23, 42, 0.1);
+  --glass-bg: rgba(255, 255, 255, 0.72);
+  --glass-bg-strong: rgba(255, 255, 255, 0.88);
+  --glass-border: rgba(15, 23, 42, 0.12);
   --glass-border-bright: rgba(124, 58, 237, 0.28);
   --text-primary: #0f172a;
   --text-secondary: #334155;
@@ -30,6 +32,8 @@ body[data-theme="light"] {
   --accent-hover: #6d28d9;
   --ok: #059669;
   --owe: #dc2626;
+  --input-bg: #ffffff;
+  --input-border: #94a3b8;
   --glass-shadow: 0 10px 28px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.85);
 }
 
@@ -64,13 +68,19 @@ body[data-theme="light"] {
     radial-gradient(circle at 50% 90%, rgba(56, 189, 248, 0.16), transparent 45%);
 }
 
+/* Lighter header blur so underlying text shows faintly through */
 .app-header {
   position: sticky;
   top: 0;
   z-index: 40;
-  background: var(--glass-bg-strong);
-  backdrop-filter: blur(18px) saturate(150%);
-  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  background: rgba(13, 14, 20, 0.56);
+  backdrop-filter: blur(5px) saturate(125%);
+  -webkit-backdrop-filter: blur(5px) saturate(125%);
+  border-bottom: 1px solid var(--glass-border);
+}
+
+body[data-theme="light"] .app-header {
+  background: rgba(238, 242, 247, 0.62);
   border-bottom: 1px solid var(--glass-border);
 }
 
@@ -139,7 +149,7 @@ body[data-theme="light"] {
   border-radius: 999px;
   border: 1px solid var(--glass-border-bright);
   background: var(--glass-bg);
-  backdrop-filter: blur(12px);
+  backdrop-filter: blur(8px);
   color: var(--text-primary);
   font: inherit;
   font-size: 0.76rem;
@@ -159,7 +169,7 @@ body[data-theme="light"] {
   border-radius: 12px;
   border: 1px solid var(--glass-border);
   background: var(--glass-bg);
-  backdrop-filter: blur(12px);
+  backdrop-filter: blur(8px);
   color: var(--text-primary);
   font-size: clamp(1.1rem, 3vw, 1.3rem);
   display: inline-flex;
@@ -328,25 +338,30 @@ body[data-theme="light"] {
   color: var(--text-secondary);
 }
 
+/* Bold, solid textboxes so inputs are sharp and never look blurry inside glass cards */
 input,
-select {
+select,
+textarea {
   width: 100%;
   min-height: clamp(40px, 8vw, 46px);
   padding: clamp(8px, 2vw, 11px) clamp(12px, 2.5vw, 14px);
-  border-radius: 14px;
-  border: 1px solid var(--glass-border);
-  background: var(--glass-bg);
-  backdrop-filter: blur(12px);
+  border-radius: 12px;
+  border: 1.5px solid var(--input-border);
+  background: var(--input-bg);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   color: var(--text-primary);
   font: inherit;
   font-size: clamp(0.88rem, 2vw, 0.96rem);
+  font-weight: 500;
 }
 
 input:focus,
-select:focus {
+select:focus,
+textarea:focus {
   outline: none;
-  border-color: var(--accent);
-  background: var(--glass-bg-strong);
+  border-color: var(--accent-secondary);
+  box-shadow: 0 0 0 2px rgba(236, 72, 153, 0.22);
 }
 
 .btn {
@@ -749,6 +764,7 @@ select:focus {
   border-left: 4px solid var(--glass-border-bright);
 }
 
+/* Solid bottom bar with a distinct dark active pill */
 .bottom-nav {
   position: fixed;
   left: 12px;
@@ -762,7 +778,7 @@ select:focus {
   border: 1px solid #262d3d;
   border-radius: 18px;
   padding: 6px calc(6px + env(safe-area-inset-bottom, 0px)) 6px;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
 }
 
 body[data-theme="light"] .bottom-nav {
@@ -773,10 +789,10 @@ body[data-theme="light"] .bottom-nav {
 
 .bnav-btn {
   appearance: none;
-  border: 0;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--text-muted);
-  border-radius: 16px;
+  border-radius: 14px;
   padding: 6px 4px;
   font: inherit;
   font-size: 0.72rem;
@@ -791,8 +807,15 @@ body[data-theme="light"] .bottom-nav {
 }
 
 .bnav-btn.active {
-  color: var(--text-primary);
-  background: linear-gradient(135deg, rgba(168, 85, 247, 0.25), rgba(236, 72, 153, 0.2));
+  color: #ffffff;
+  background: #080a0f;
+  border-color: #334155;
+}
+
+body[data-theme="light"] .bnav-btn.active {
+  color: #ffffff;
+  background: #1e293b;
+  border-color: #0f172a;
 }
 
 .bnav-icon {
@@ -808,7 +831,7 @@ body[data-theme="light"] .bottom-nav {
   height: 16px;
   padding: 0 4px;
   border-radius: 999px;
-  background: linear-gradient(135deg, var(--accent), var(--accent-secondary));
+  background: var(--owe);
   color: #ffffff;
   font-size: 0.65rem;
   font-weight: 800;

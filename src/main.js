@@ -644,6 +644,10 @@ function resolveAvatarSrc(member) {
   if (!member) return "";
   const localSrc = loadLocalPfpForMember(member);
   if (localSrc) return localSrc;
+  if (typeof state !== "undefined" && state?.session?.userId === member.id) {
+    const bySessionId = localStorage.getItem(LOCAL_PFP_PREFIX + String(member.id));
+    if (bySessionId && bySessionId.startsWith("data:image/")) return bySessionId;
+  }
   return typeof member.avatarDataUrl === "string" && member.avatarDataUrl.startsWith("data:image/")
     ? member.avatarDataUrl
     : "";
