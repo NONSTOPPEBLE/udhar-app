@@ -1,13 +1,13 @@
 window.addEventListener("error", (ev) => {
   const root = document.getElementById("app") || document.body;
   if (root && !root.innerHTML.trim()) {
-    root.innerHTML = '<div style="padding:20px;font-family:sans-serif;color:#f8fafc;background:#121212;min-height:100vh;"><h3>Udhar Startup Error</h3><pre style="white-space:pre-wrap;color:#fda4af;">' + String(ev.message || ev.error || "Unknown error") + '</pre></div>';
+    root.innerHTML = '<div style="padding:20px;font-family:sans-serif;color:#f8fafc;background:#0d0e14;min-height:100vh;"><h3>Udhar Startup Error</h3><pre style="white-space:pre-wrap;color:#fda4af;">' + String(ev.message || ev.error || "Unknown error") + '</pre></div>';
   }
 });
 window.addEventListener("unhandledrejection", (ev) => {
   const root = document.getElementById("app") || document.body;
   if (root && !root.innerHTML.trim()) {
-    root.innerHTML = '<div style="padding:20px;font-family:sans-serif;color:#f8fafc;background:#121212;min-height:100vh;"><h3>Udhar Async Error</h3><pre style="white-space:pre-wrap;color:#fda4af;">' + String(ev.reason?.message || ev.reason || "Promise rejected") + '</pre></div>';
+    root.innerHTML = '<div style="padding:20px;font-family:sans-serif;color:#f8fafc;background:#0d0e14;min-height:100vh;"><h3>Udhar Async Error</h3><pre style="white-space:pre-wrap;color:#fda4af;">' + String(ev.reason?.message || ev.reason || "Promise rejected") + '</pre></div>';
   }
 });
 
@@ -19,9 +19,11 @@ import { getFirestore, doc, getDoc, onSnapshot, setDoc } from "firebase/firestor
 const STORAGE_KEY = "udhar_ledger_v8";
 const ADMIN_EMAIL = "vatsalgame28@gmail.com";
 const DRAFT_PREFIX = "udhar_draft_v8_";
+const LOCAL_PFP_PREFIX = "udhar_local_pfp_v1_";
 const SYNC_CFG_KEY = "udhar_firebase_cfg_v1";
 const ADMIN_PIN_KEY = "udhar_admin_pin_v1";
 const ADMIN_UNLOCK_KEY = "udhar_admin_unlocked_v1";
+const INVITE_CODES_KEY = "udhar_admin_invites_v1";
 const THEME_KEY = "udhar_theme_mode_v1";
 const DEMO_UPI_ID = "9408719207@ybl";
 
@@ -80,11 +82,90 @@ const defaultPasswordFromEmail = (email) => {
   return prefix.replace(/[^a-z0-9._-]/g, "") || "udhar123";
 };
 
+function getLocalPfpKey(member) {
+  const idPart = String(member?.id || "").trim();
+  const emailPart = String(member?.email || "").trim().toLowerCase();
+  return LOCAL_PFP_PREFIX + (idPart || emailPart || "guest");
+}
+
+function loadLocalPfpForMember(member) {
+  try {
+    if (!member) return "";
+    const direct = localStorage.getItem(getLocalPfpKey(member));
+    if (direct && direct.startsWith("data:image/")) return direct;
+    if (member.email) {
+      const byEmail = localStorage.getItem(LOCAL_PFP_PREFIX + member.email.trim().toLowerCase());
+      if (byEmail && byEmail.startsWith("data:image/")) return byEmail;
+    }
+  } catch {}
+  return "";
+}
+
+function saveLocalPfpForMember(member, dataUrl) {
+  try {
+    if (!member) return;
+    const key = getLocalPfpKey(member);
+    if (dataUrl && dataUrl.startsWith("data:image/")) {
+      localStorage.setItem(key, dataUrl);
+      if (member.email) {
+        localStorage.setItem(LOCAL_PFP_PREFIX + member.email.trim().toLowerCase(), dataUrl);
+      }
+    } else {
+      localStorage.removeItem(key);
+      if (member.email) {
+        localStorage.removeItem(LOCAL_PFP_PREFIX + member.email.trim().toLowerCase());
+      }
+    }
+  } catch {}
+}
+
+function stripCloudAvatar(member) {
+  if (!member || typeof member !== "object") return member;
+  const copy = { ...member };
+  delete copy.avatarDataUrl;
+  delete copy.avatarUrl;
+  return copy;
+}
+
+function getInviteCodes() {
+  try {
+    const raw = localStorage.getItem(INVITE_CODES_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list.filter((x) => typeof x === "string" && x.trim()) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveInviteCodes(codes) {
+  try {
+    localStorage.setItem(INVITE_CODES_KEY, JSON.stringify(Array.from(new Set(codes.map((c) => c.trim().toUpperCase()).filter(Boolean)))));
+  } catch {}
+}
+
+function generateAdminInviteCode() {
+  const rand = Math.random().toString(36).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(2, 6);
+  const code = `UDHAR-${rand || "2026"}`;
+  const next = [code, ...getInviteCodes()].slice(0, 12);
+  saveInviteCodes(next);
+  return code;
+}
+
+function consumeInviteCode(code) {
+  const clean = String(code || "").trim().toUpperCase();
+  if (!clean) return false;
+  const codes = getInviteCodes();
+  if (!codes.includes(clean)) return false;
+  saveInviteCodes(codes.filter((c) => c !== clean));
+  return true;
+}
+
 function makeMemberRecord({ id, userId = "", name = "Member", email = "", password = "", role = "member", upiId = "", avatarDataUrl = "" }) {
   const cleanEmail = String(email || "").trim().toLowerCase();
   const cleanHandle = sanitizeHandle(userId || defaultPasswordFromEmail(cleanEmail) || name);
-  return {
-    id: id || "u_" + Date.now().toString(36) + "_" + (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID().slice(0, 8) : Date.now().toString(36)),
+  const recId = id || "u_" + Date.now().toString(36) + "_" + (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID().slice(0, 8) : Date.now().toString(36));
+  const rec = {
+    id: recId,
     userId: cleanHandle,
     name: String(name || cleanHandle || "Member").trim(),
     email: cleanEmail,
@@ -92,10 +173,15 @@ function makeMemberRecord({ id, userId = "", name = "Member", email = "", passwo
     role,
     approved: true,
     upiId: String(upiId || "").trim(),
-    avatarDataUrl: String(avatarDataUrl || ""),
+    avatarDataUrl: "",
     updatedAt: Date.now(),
     lastSeen: Date.now(),
   };
+  if (avatarDataUrl && avatarDataUrl.startsWith("data:image/")) {
+    saveLocalPfpForMember(rec, avatarDataUrl);
+  }
+  rec.avatarDataUrl = loadLocalPfpForMember(rec);
+  return rec;
 }
 
 const defaultMembers = [
@@ -119,9 +205,23 @@ function makeEmptyDraft(members = state.members) {
   };
 }
 
+function hydrateMembersWithLocalPfp(members) {
+  return (members || []).map((m) => {
+    if (!m) return m;
+    // Keep any existing dataUrl locally if user uploaded it on this device, and never push it to Firebase
+    const localPfp = loadLocalPfpForMember(m);
+    if (localPfp) return { ...m, avatarDataUrl: localPfp };
+    if (typeof m.avatarDataUrl === "string" && m.avatarDataUrl.startsWith("data:image/")) {
+      saveLocalPfpForMember(m, m.avatarDataUrl);
+      return { ...m, avatarDataUrl: m.avatarDataUrl };
+    }
+    return { ...m, avatarDataUrl: "" };
+  });
+}
+
 function enforceAdminEmail(members) {
   let hasAdmin = false;
-  const list = (members || []).map((m) => {
+  const list = hydrateMembersWithLocalPfp(members || []).map((m) => {
     const match = m.id === "u_vatsal" || (m.email || "").toLowerCase().trim() === ADMIN_EMAIL;
     if (match) {
       hasAdmin = true;
@@ -311,7 +411,6 @@ async function syncUserRecordsToFirestore(member) {
             email: emailKey,
             role: member.role || "member",
             upiId: member.upiId || "",
-            avatarDataUrl: member.avatarDataUrl || "",
             passwordHash: member.passwordHash || "",
             groupCode: state.groupCode || "hostel-circle",
             updatedAt: now,
@@ -360,7 +459,7 @@ async function syncUserRecordsToFirestore(member) {
         doc(cloudDb, "rooms", "main-room"),
         {
           groupCode: state.groupCode || "hostel-circle",
-          members: state.members || [],
+          members: (state.members || []).map(stripCloudAvatar),
           updatedAt: now,
         },
         { merge: true }
@@ -381,7 +480,7 @@ function saveState() {
       cloudDocRef,
       {
         groupCode: state.groupCode || "hostel-circle",
-        members: state.members,
+        members: (state.members || []).map(stripCloudAvatar),
         debts: state.debts,
         updatedAt: Date.now(),
       },
@@ -463,7 +562,7 @@ function initCloudSync() {
         const remote = snap.data() || {};
         hasLoadedRemoteOnce = true;
 
-        const prevMembersJson = JSON.stringify(state.members);
+        const prevMembersJson = JSON.stringify((state.members || []).map(stripCloudAvatar));
         const prevDebtsJson = JSON.stringify(state.debts);
 
         const remoteMembers = Array.isArray(remote.members) && remote.members.length ? remote.members : state.members;
@@ -476,7 +575,7 @@ function initCloudSync() {
         saveLocalOnly();
 
         if (
-          JSON.stringify(state.members) !== prevMembersJson ||
+          JSON.stringify((state.members || []).map(stripCloudAvatar)) !== prevMembersJson ||
           JSON.stringify(state.debts) !== prevDebtsJson
         ) {
           if (state.session.loggedIn && state.session.userId) {
@@ -542,7 +641,12 @@ const getMemberName = (id) => getMember(id)?.name || "Member";
 const getMemberUpi = (id) => (getMember(id)?.upiId || "").trim();
 
 function resolveAvatarSrc(member) {
-  return (member?.avatarDataUrl || member?.avatarUrl || member?.photoURL || "").trim();
+  if (!member) return "";
+  const localSrc = loadLocalPfpForMember(member);
+  if (localSrc) return localSrc;
+  return typeof member.avatarDataUrl === "string" && member.avatarDataUrl.startsWith("data:image/")
+    ? member.avatarDataUrl
+    : "";
 }
 
 function renderAvatar(member) {
@@ -786,48 +890,54 @@ function renderAuthScreen() {
 
   return `
     <div class="auth-flow">
-      <div class="auth-title">Udhar</div>
-      <div class="auth-subtitle">Sign in or create your account with email, username &amp; password.${syncNote}</div>
+      <div class="glass-panel">
+        <div class="auth-title">Udhar</div>
+        <div class="auth-subtitle">Sign in or join with an admin invitation code.${syncNote}</div>
 
-      <div class="mode-bar">
-        <button type="button" class="mode-btn ${!isAdminTab ? "active" : ""}" data-role-mode="member">Member Sign In / Join</button>
-        <button type="button" class="mode-btn ${isAdminTab ? "active" : ""}" data-role-mode="admin">Admin Sign In</button>
+        <div class="mode-bar">
+          <button type="button" class="mode-btn ${!isAdminTab ? "active" : ""}" data-role-mode="member">Member Sign In / Join</button>
+          <button type="button" class="mode-btn ${isAdminTab ? "active" : ""}" data-role-mode="admin">Admin Sign In</button>
+        </div>
+
+        ${
+          !isAdminTab
+            ? `
+              <div class="field-group">
+                <label for="authEmailInput">Email Address</label>
+                <input id="authEmailInput" type="email" value="${escapeHtml(s.pendingEmail || "")}" placeholder="vatsalpro28@gmail.com" autocomplete="email" />
+              </div>
+              <div class="field-group">
+                <label for="authHandleInput">Username (@userId)</label>
+                <input id="authHandleInput" type="text" value="${escapeHtml(s.pendingName || "")}" placeholder="e.g. vatsalpro28" style="text-transform:lowercase;" autocomplete="username" />
+              </div>
+              <div class="field-group">
+                <label for="authPasswordInput">Password</label>
+                <input id="authPasswordInput" type="password" placeholder="Default: email before @ (e.g. vatsalpro28)" autocomplete="current-password" />
+              </div>
+              <div class="field-group">
+                <label for="authInviteCodeInput">Admin Invite Code (required for new accounts)</label>
+                <input id="authInviteCodeInput" type="text" placeholder="e.g. UDHAR-8K4P" style="text-transform:uppercase;" autocomplete="off" />
+              </div>
+              <button type="button" class="btn btn-primary" id="memberLoginBtn">Continue to Udhar</button>
+              <button type="button" class="btn demo-btn" id="localDemoBtn">Try Local Demo (No Firebase Save)</button>
+              <div class="otp-note">Existing members sign in directly. New members need a code generated by Admin. Sample UPI: <code>${DEMO_UPI_ID}</code>.</div>
+            `
+            : `
+              <div class="field-group">
+                <label for="adminEmailInput">Admin Email</label>
+                <input id="adminEmailInput" type="email" value="${escapeHtml(s.pendingEmail || ADMIN_EMAIL)}" />
+              </div>
+              <div class="field-group">
+                <label for="adminPinInput">4-Digit Admin PIN</label>
+                <input id="adminPinInput" type="password" inputmode="numeric" maxlength="4" placeholder="1234" />
+              </div>
+              <button type="button" class="btn btn-primary" id="adminSignInBtn">Sign In as Admin</button>
+              <button type="button" class="btn demo-btn" id="localDemoBtn">Try Local Demo (No Firebase Save)</button>
+            `
+        }
+
+        ${renderContactFooter()}
       </div>
-
-      ${
-        !isAdminTab
-          ? `
-            <div class="field-group">
-              <label for="authEmailInput">Email Address</label>
-              <input id="authEmailInput" type="email" value="${escapeHtml(s.pendingEmail || "")}" placeholder="vatsalpro28@gmail.com" autocomplete="email" />
-            </div>
-            <div class="field-group">
-              <label for="authHandleInput">Username (@userId)</label>
-              <input id="authHandleInput" type="text" value="${escapeHtml(s.pendingName || "")}" placeholder="e.g. vatsalpro28" style="text-transform:lowercase;" autocomplete="username" />
-            </div>
-            <div class="field-group">
-              <label for="authPasswordInput">Password</label>
-              <input id="authPasswordInput" type="password" placeholder="Default: email before @ (e.g. vatsalpro28)" autocomplete="current-password" />
-            </div>
-            <button type="button" class="btn btn-primary" id="memberLoginBtn">Continue to Udhar</button>
-            <button type="button" class="btn demo-btn" id="localDemoBtn">Try Local Demo (No Firebase Save)</button>
-            <div class="otp-note">Default password is your email ID before <b>@</b> (e.g. <code>vatsalpro28@gmail.com</code> → <code>vatsalpro28</code>). Sample UPI: <code>${DEMO_UPI_ID}</code>.</div>
-          `
-          : `
-            <div class="field-group">
-              <label for="adminEmailInput">Admin Email</label>
-              <input id="adminEmailInput" type="email" value="${escapeHtml(s.pendingEmail || ADMIN_EMAIL)}" />
-            </div>
-            <div class="field-group">
-              <label for="adminPinInput">4-Digit Admin PIN</label>
-              <input id="adminPinInput" type="password" inputmode="numeric" maxlength="4" placeholder="1234" />
-            </div>
-            <button type="button" class="btn btn-primary" id="adminSignInBtn">Sign In as Admin</button>
-            <button type="button" class="btn demo-btn" id="localDemoBtn">Try Local Demo (No Firebase Save)</button>
-          `
-      }
-
-      ${renderContactFooter()}
     </div>
   `;
 }
@@ -842,7 +952,7 @@ function renderSplitTab() {
     0
   );
   const presets = ["Chai & Snacks", "Dinner", "Travel", "Groceries"];
-  const segColors = ["#10b981", "#0ea5e9", "#f59e0b", "#8b5cf6", "#ec4899", "#14b8a6"];
+  const segColors = ["#a855f7", "#ec4899", "#38bdf8", "#f59e0b", "#10b981", "#fb7185"];
 
   return `
     <div>
@@ -1048,9 +1158,9 @@ function renderProfileTab(user) {
   const history = state.debts.filter((d) => d.payerId === user.id || d.debtorId === user.id).slice(0, 12);
   const hasPfp = Boolean(resolveAvatarSrc(user));
   const isLight = getThemeMode() === "light";
-  const labelColor = isLight ? "#1e293b" : "#cbd5e1";
-  const trackColor = isLight ? "#e2e8f0" : "#1b222c";
-  const paidBarColor = isLight ? "#0f172a" : "#f1f5f9";
+  const labelColor = isLight ? "#1e293b" : "#e2e8f0";
+  const trackColor = isLight ? "rgba(15, 23, 42, 0.1)" : "rgba(255, 255, 255, 0.1)";
+  const paidBarColor = isLight ? "#0f172a" : "#f8fafc";
 
   return `
     <div class="line-block">
@@ -1064,7 +1174,7 @@ function renderProfileTab(user) {
       </div>
 
       <div class="field-group">
-        <label>Profile Photo (PFP)</label>
+        <label>Profile Photo (Local Device Only)</label>
         <div class="action-row" style="margin-top:0;">
           <label class="btn btn-sm" style="cursor:pointer;">
             ${isUploadingPfp ? "Saving Photo..." : "Upload Photo"}
@@ -1072,6 +1182,7 @@ function renderProfileTab(user) {
           </label>
           ${hasPfp ? `<button type="button" class="btn btn-ghost btn-sm" id="clearAvatarBtn">Remove Photo</button>` : ""}
         </div>
+        <div style="font-size:0.75rem; color:var(--text-muted);">Saved locally on your device only; never uploaded to Firebase.</div>
       </div>
 
       <div class="field-group">
@@ -1115,7 +1226,7 @@ function renderProfileTab(user) {
         <rect x="0" y="58" width="${Math.max(Math.round((stats.receivedFromOthers / maxVal) * 100) * 3.6, stats.receivedFromOthers > 0 ? 10 : 0)}" height="8" rx="4" fill="#10b981" />
         <text x="0" y="88" fill="${labelColor}" font-size="12" font-weight="600">Your Active Debt (\u20B9${stats.currentDebt})</text>
         <rect x="0" y="94" width="360" height="8" rx="4" fill="${trackColor}" />
-        <rect x="0" y="94" width="${Math.max(Math.round((stats.currentDebt / maxVal) * 100) * 3.6, stats.currentDebt > 0 ? 10 : 0)}" height="8" rx="4" fill="#ef4444" />
+        <rect x="0" y="94" width="${Math.max(Math.round((stats.currentDebt / maxVal) * 100) * 3.6, stats.currentDebt > 0 ? 10 : 0)}" height="8" rx="4" fill="#ec4899" />
       </svg>
 
       <div class="section-bar" style="margin-top:8px;">
@@ -1150,6 +1261,8 @@ function renderProfileTab(user) {
 
 function renderSettingsTab(activeUser, isAdmin) {
   const cfg = getFirebaseConfig();
+  const inviteCodes = getInviteCodes();
+
   return `
     <div>
       <div class="section-bar">
@@ -1193,6 +1306,27 @@ function renderSettingsTab(activeUser, isAdmin) {
       ${
         isAdmin
           ? `
+            <div class="section-bar">
+              <h2>Invitation Codes</h2>
+              <span>${inviteCodes.length} active</span>
+            </div>
+            <div class="line-block">
+              <div style="font-size:0.82rem; color:var(--text-secondary); margin-bottom:10px;">Only codes generated here can be used by new accounts to join this room. Each code works once.</div>
+              <button type="button" class="btn btn-primary btn-sm" id="genInviteCodeBtn" style="width:auto;">Generate Invite Code</button>
+              <div class="chips" style="margin-top:12px;">
+                ${
+                  inviteCodes.length
+                    ? inviteCodes
+                        .map(
+                          (code) =>
+                            `<span class="chip" data-copy-invite="${escapeHtml(code)}">${escapeHtml(code)} · Copy</span>`
+                        )
+                        .join("")
+                    : '<span style="font-size:0.8rem; color:var(--text-muted);">No active invite codes. Generate one above.</span>'
+                }
+              </div>
+            </div>
+
             <div class="section-bar">
               <h2>Room Sync &amp; Security</h2>
               <span>${state.session.isDemo ? "Local Demo" : syncMode === "cloud" ? (lastSyncError || "Cloud Live") : "Local Only"}</span>
@@ -1375,6 +1509,7 @@ function bindAuthEvents() {
     const email = (document.getElementById("authEmailInput")?.value || "").trim().toLowerCase();
     const rawHandle = (document.getElementById("authHandleInput")?.value || "").trim();
     const rawPwd = (document.getElementById("authPasswordInput")?.value || "").trim();
+    const inviteInput = (document.getElementById("authInviteCodeInput")?.value || "").trim().toUpperCase();
 
     if (!email || !email.includes("@")) return window.alert("Enter a valid email address.");
     const defPwd = defaultPasswordFromEmail(email);
@@ -1404,7 +1539,6 @@ function bindAuthEvents() {
               password,
               role: email === ADMIN_EMAIL ? "admin" : (uData.role || "member"),
               upiId: uData.upiId || "",
-              avatarDataUrl: uData.avatarDataUrl || "",
             });
             if (uData.passwordHash) member.passwordHash = uData.passwordHash;
             state.members.push(member);
@@ -1424,10 +1558,14 @@ function bindAuthEvents() {
           ...member,
           userId: !state.members.some((x) => x.id !== member.id && sanitizeHandle(x.userId) === handle) ? handle : member.userId,
           passwordHash: member.passwordHash || hashSecret(password),
+          avatarDataUrl: loadLocalPfpForMember(member),
           updatedAt: Date.now(),
         };
         state.members = state.members.map((m) => (m.id === member.id ? member : m));
       } else {
+        if (email !== ADMIN_EMAIL && !consumeInviteCode(inviteInput)) {
+          return window.alert("New accounts require a valid Admin Invitation Code.");
+        }
         if (state.members.some((x) => sanitizeHandle(x.userId) === handle)) {
           return window.alert(`@${handle} is already taken. Pick another username.`);
         }
@@ -1668,13 +1806,27 @@ function bindMainEvents(activeUser) {
       return window.alert("UPI ID: " + val);
     }
 
+    if (t.closest("#genInviteCodeBtn")) {
+      const code = generateAdminInviteCode();
+      notify(`Generated invite code: ${code}`);
+      return render();
+    }
+
+    const copyInvite = t.closest("[data-copy-invite]");
+    if (copyInvite) {
+      const code = copyInvite.getAttribute("data-copy-invite") || "";
+      navigator.clipboard?.writeText(code).catch(() => {});
+      notify(`Copied invite code: ${code}`);
+      return;
+    }
+
     if (t.closest("#clearAvatarBtn")) {
+      saveLocalPfpForMember(me, "");
       me.avatarDataUrl = "";
       me.avatarUrl = "";
       me.updatedAt = Date.now();
-      saveState();
-      syncUserRecordsToFirestore(me).catch(() => {});
-      notify("Removed profile photo");
+      saveLocalOnly();
+      notify("Removed local profile photo");
       return render();
     }
 
@@ -1832,11 +1984,11 @@ function bindMainEvents(activeUser) {
             r.readAsDataURL(file);
           });
         }
+        saveLocalPfpForMember(me, dataUrl);
         me.avatarDataUrl = dataUrl;
         me.updatedAt = Date.now();
-        saveState();
-        await syncUserRecordsToFirestore(me).catch(() => {});
-        notify("Profile photo updated");
+        saveLocalOnly();
+        notify("Profile photo saved locally");
       } catch {
         window.alert("Could not read that image. Try another photo.");
       } finally {
