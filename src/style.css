@@ -11,6 +11,7 @@
   --accent-secondary: #ec4899;
   --accent-hover: #c084fc;
   --ok: #10b981;
+  --owe: #ef4444;
   --glass-shadow: 0 12px 32px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
@@ -28,6 +29,7 @@ body[data-theme="light"] {
   --accent-secondary: #db2777;
   --accent-hover: #6d28d9;
   --ok: #059669;
+  --owe: #dc2626;
   --glass-shadow: 0 10px 28px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.85);
 }
 
@@ -483,7 +485,7 @@ select:focus {
 }
 
 .stat-value.owe {
-  color: var(--accent-secondary);
+  color: var(--owe);
 }
 
 .stat-value.get {
@@ -596,8 +598,8 @@ select:focus {
 }
 
 .badge.pending {
-  background: rgba(236, 72, 153, 0.18);
-  color: var(--accent-secondary);
+  background: rgba(239, 68, 68, 0.16);
+  color: var(--owe);
 }
 
 .badge.cash_requested {
@@ -736,7 +738,7 @@ select:focus {
 }
 
 .debt-line.open-owe {
-  border-left: 4px solid var(--accent-secondary);
+  border-left: 4px solid var(--owe);
 }
 
 .debt-line.open-get {
@@ -756,13 +758,17 @@ select:focus {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 4px;
-  background: var(--glass-bg-strong);
-  backdrop-filter: blur(22px) saturate(160%);
-  -webkit-backdrop-filter: blur(22px) saturate(160%);
-  border: 1px solid var(--glass-border-bright);
-  border-radius: 22px;
+  background: #141720;
+  border: 1px solid #262d3d;
+  border-radius: 18px;
   padding: 6px calc(6px + env(safe-area-inset-bottom, 0px)) 6px;
-  box-shadow: var(--glass-shadow);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+}
+
+body[data-theme="light"] .bottom-nav {
+  background: #ffffff;
+  border: 1px solid #d5dde7;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
 }
 
 .bnav-btn {

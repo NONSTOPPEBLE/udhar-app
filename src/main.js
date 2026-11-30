@@ -1217,17 +1217,68 @@ function renderProfileTab(user) {
         <div class="stat-item"><div class="stat-label">Sent to You</div><div class="stat-value get">\u20B9${stats.receivedFromOthers}</div></div>
         <div class="stat-item"><div class="stat-label">Your Debt</div><div class="stat-value owe">\u20B9${stats.currentDebt}</div></div>
       </div>
-      <svg viewBox="0 0 360 108" width="100%" role="img" style="display:block; overflow:visible; margin-bottom:18px;">
-        <text x="0" y="16" fill="${labelColor}" font-size="12" font-weight="600">Paid Whole Bills (\u20B9${stats.paidWholeTotal})</text>
-        <rect x="0" y="22" width="360" height="8" rx="4" fill="${trackColor}" />
-        <rect x="0" y="22" width="${Math.max(Math.round((stats.paidWholeTotal / maxVal) * 100) * 3.6, stats.paidWholeTotal > 0 ? 10 : 0)}" height="8" rx="4" fill="${paidBarColor}" />
-        <text x="0" y="52" fill="${labelColor}" font-size="12" font-weight="600">Received From Others (\u20B9${stats.receivedFromOthers} settled · \u20B9${stats.awaitingFromOthers} open)</text>
-        <rect x="0" y="58" width="360" height="8" rx="4" fill="${trackColor}" />
-        <rect x="0" y="58" width="${Math.max(Math.round((stats.receivedFromOthers / maxVal) * 100) * 3.6, stats.receivedFromOthers > 0 ? 10 : 0)}" height="8" rx="4" fill="#10b981" />
-        <text x="0" y="88" fill="${labelColor}" font-size="12" font-weight="600">Your Active Debt (\u20B9${stats.currentDebt})</text>
-        <rect x="0" y="94" width="360" height="8" rx="4" fill="${trackColor}" />
-        <rect x="0" y="94" width="${Math.max(Math.round((stats.currentDebt / maxVal) * 100) * 3.6, stats.currentDebt > 0 ? 10 : 0)}" height="8" rx="4" fill="#ec4899" />
-      </svg>
+      ${(() => {
+        const recent = [...history].reverse().slice(-7);
+        const series = recent.length
+          ? recent.map((item) => {
+              const isOut = item.debtorId === user.id && item.payerId !== user.id;
+              return {
+                val: Number(item.amount) || 0,
+                label: (item.createdAt || "").slice(5) || "Item",
+                stroke: isOut ? "#ef4444" : "#10b981",
+              };
+            })
+          : [
+              { val: stats.paidWholeTotal, label: "Paid", stroke: "#f59e0b" },
+              { val: stats.receivedFromOthers, label: "Received", stroke: "#10b981" },
+              { val: stats.currentDebt, label: "Debt", stroke: "#ef4444" },
+            ];
+        const peak = Math.max(...series.map((p) => p.val), 1);
+        const w = 360;
+        const h = 132;
+        const topPad = 14;
+        const botPad = 24;
+        const plotH = h - topPad - botPad;
+        const stepX = series.length > 1 ? w / (series.length - 1) : w / 2;
+        const pts = series.map((p, idx) => {
+          const x = series.length > 1 ? idx * stepX : w / 2;
+          const y = topPad + plotH - (Math.max(0, p.val) / peak) * plotH;
+          return { x, y, ...p };
+        });
+        let pathD = "";
+        if (pts.length === 1) {
+          pathD = `M 0 ${pts[0].y.toFixed(1)} L ${w} ${pts[0].y.toFixed(1)}`;
+        } else {
+          pathD = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+          for (let i = 0; i < pts.length - 1; i++) {
+            const p0 = pts[i];
+            const p1 = pts[i + 1];
+            const midX = ((p0.x + p1.x) / 2).toFixed(1);
+            pathD += ` C ${midX} ${p0.y.toFixed(1)}, ${midX} ${p1.y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
+          }
+        }
+        const areaD = `${pathD} L ${pts[pts.length - 1].x.toFixed(1)} ${(topPad + plotH).toFixed(1)} L ${pts[0].x.toFixed(1)} ${(topPad + plotH).toFixed(1)} Z`;
+        const lineColor = series[series.length - 1]?.stroke || "#10b981";
+        return `
+          <svg viewBox="0 0 ${w} ${h}" width="100%" role="img" style="display:block; overflow:visible; margin-bottom:16px;">
+            <defs>
+              <linearGradient id="udharAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="${lineColor}" stop-opacity="0.36" />
+                <stop offset="100%" stop-color="${lineColor}" stop-opacity="0.02" />
+              </linearGradient>
+            </defs>
+            <line x1="0" y1="${topPad}" x2="${w}" y2="${topPad}" stroke="${trackColor}" stroke-dasharray="3 3" />
+            <line x1="0" y1="${(topPad + plotH / 2).toFixed(1)}" x2="${w}" y2="${(topPad + plotH / 2).toFixed(1)}" stroke="${trackColor}" stroke-dasharray="3 3" />
+            <line x1="0" y1="${topPad + plotH}" x2="${w}" y2="${topPad + plotH}" stroke="${trackColor}" />
+            <path d="${areaD}" fill="url(#udharAreaGrad)" />
+            <path d="${pathD}" fill="none" stroke="${lineColor}" stroke-width="2.5" stroke-linecap="round" />
+            ${pts.map((p) => `
+              <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4" fill="${p.stroke}" stroke="${paidBarColor}" stroke-width="1.5" />
+              <text x="${p.x.toFixed(1)}" y="${h - 4}" fill="${labelColor}" font-size="10" text-anchor="middle">${escapeHtml(p.label)}</text>
+            `).join("")}
+          </svg>
+        `;
+      })()}
 
       <div class="section-bar" style="margin-top:8px;">
         <h2>Transaction History</h2>
@@ -1246,7 +1297,7 @@ function renderProfileTab(user) {
                       <div style="font-size:0.76rem; color:var(--text-muted);">${incoming ? "From " + escapeHtml(peer) : "To " + escapeHtml(peer)} · ${escapeHtml(h.createdAt || "Recent")}</div>
                     </div>
                     <div style="text-align:right;">
-                      <div style="font-weight:700; color:${incoming ? "var(--ok)" : "var(--accent)"};">${incoming ? "+" : "-"}\u20B9${h.amount}</div>
+                      <div style="font-weight:700; color:${incoming ? "var(--ok)" : "var(--owe)"};">${incoming ? "+" : "-"}\u20B9${h.amount}</div>
                       <div style="font-size:0.72rem; color:var(--text-muted);">${h.status === "settled" ? "Settled" : "Open"}</div>
                     </div>
                   </div>
