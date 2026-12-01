@@ -1554,8 +1554,7 @@ function spawnBurst(el) {
   } catch {}
 }
 
-function render() {
-  function showGlassLaunchCurtain() {
+function showGlassLaunchCurtain() {
   try {
     if (document.getElementById("udharLaunchCurtain")) return;
     const curtain = document.createElement("div");
@@ -1571,6 +1570,8 @@ function render() {
   } catch {}
 }
 
+function render() {
+  
 applyPalette(getPaletteId());
   applyThemeMode(getThemeMode());
   syncActiveSessionWithMembers();
