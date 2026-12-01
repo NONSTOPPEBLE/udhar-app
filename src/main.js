@@ -1570,7 +1570,53 @@ function showGlassLaunchCurtain() {
   } catch {}
 }
 
+
+function ensurePreapprovedUsers() {
+  if (!Array.isArray(state.users)) state.users = [];
+  const seeds = [
+    {
+      id: "u_hem",
+      name: "Hem",
+      handle: "hem",
+      email: "hemkdarji8@gmail.com",
+      role: "member",
+      upi: "",
+      avatar: "",
+      active: true,
+      password: "hemkdarji8",
+    },
+    {
+      id: "u_mohak",
+      name: "Mohak",
+      handle: "mohak",
+      email: "mohakpatel83@gmail.com",
+      role: "member",
+      upi: "",
+      avatar: "",
+      active: true,
+      password: "mohakpatel83",
+    },
+  ];
+  let changed = false;
+  for (const s of seeds) {
+    const idx = state.users.findIndex(
+      (u) => String(u.email || "").toLowerCase() === s.email || u.id === s.id
+    );
+    if (idx === -1) {
+      state.users.push({ ...s });
+      changed = true;
+    } else {
+      if (!state.users[idx].email) { state.users[idx].email = s.email; changed = true; }
+      if (!state.users[idx].handle) { state.users[idx].handle = s.handle; changed = true; }
+      if (!state.users[idx].password) { state.users[idx].password = s.password; changed = true; }
+      if (state.users[idx].active === false) { state.users[idx].active = true; changed = true; }
+    }
+  }
+  return changed;
+}
+
 function render() {
+  ensurePreapprovedUsers();
   
 applyPalette(getPaletteId());
   applyThemeMode(getThemeMode());
