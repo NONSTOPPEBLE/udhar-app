@@ -327,6 +327,7 @@ let isUploadingPfp = false;
 let subtleAlertText = "";
 let duesFilter = "all";
 let statementFilter = "all";
+let statementQuery = "";
 let subtleAlertTimer = null;
 const qrCache = new Map();
 const SEEN_ALERTS_PREFIX = "udhar_seen_alerts_v1_";
@@ -1209,13 +1210,23 @@ function renderStatementTab(user) {
   );
   const netBalance = round2(totalOwedToMe - totalOwedByMe);
 
-  const filtered = statementFilter === "owe"
+  const q = statementQuery.trim().toLowerCase();
+  const filtered = (statementFilter === "owe"
     ? myEntries.filter((d) => d.debtorId === user.id && d.payerId !== user.id)
     : statementFilter === "owed"
       ? myEntries.filter((d) => d.payerId === user.id && d.debtorId !== user.id)
-      : myEntries;
+      : myEntries).filter((d) => {
+    if (!q) return true;
+    const peerName = (d.debtorId === user.id ? getMemberName(d.payerId) : getMemberName(d.debtorId)).toLowerCase();
+    const titleStr = String(d.title || "").toLowerCase();
+    return titleStr.includes(q) || peerName.includes(q) || String(d.amount || "").includes(q);
+  });
+
+  const searchBox =
+    '<div class="stmt-search-wrap"><input id="stmtSearchInput" class="stmt-search-input" type="search" value="' + escapeHtml(statementQuery) + '" placeholder="Search bill title, person, or ₹ amount..." /></div>';
 
   const filterBar =
+    searchBox +
     '<div class="chips" style="margin:0 0 14px 0;">' +
     [
       { id: "all", label: "All" },
@@ -2088,6 +2099,10 @@ function bindMainEvents(activeUser) {
   root._input = (e) => {
     const t = e.target instanceof Element ? e.target : null;
     if (!t) return;
+    if (t.id === "stmtSearchInput") {
+      statementQuery = t.value;
+      return render();
+    }
     if (t.id === "billTitle") {
       localDraft.title = t.value;
       return saveUserDraft();

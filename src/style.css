@@ -1093,3 +1093,31 @@ svg path[fill="none"] {
     grid-template-columns: 1fr;
   }
 }
+
+
+/* === STEP 5: QUICK SEARCH & TACTILE PRESS POLISH === */
+.stmt-search-wrap {
+  margin-bottom: 12px;
+}
+
+.stmt-search-input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.chip,
+.btn {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.chip:active,
+.btn:active {
+  transform: scale(0.985);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chip:active,
+  .btn:active {
+    transform: none !important;
+  }
+}
