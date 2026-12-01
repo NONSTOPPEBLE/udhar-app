@@ -326,6 +326,7 @@ let menuOpen = false;
 let isUploadingPfp = false;
 let subtleAlertText = "";
 let duesFilter = "all";
+let statementFilter = "all";
 let subtleAlertTimer = null;
 const qrCache = new Map();
 const SEEN_ALERTS_PREFIX = "udhar_seen_alerts_v1_";
@@ -1196,8 +1197,44 @@ function renderDuesTab(currentUserId, isAdmin) {
 
 function renderStatementTab(user) {
   const myEntries = state.debts.filter((d) => d.payerId === user.id || d.debtorId === user.id);
-  const rowsHtml = myEntries.length
-    ? myEntries
+  const totalOwedByMe = round2(
+    myEntries
+      .filter((d) => d.debtorId === user.id && d.payerId !== user.id && d.status !== "settled")
+      .reduce((s, d) => s + (Number(d.amount) || 0), 0)
+  );
+  const totalOwedToMe = round2(
+    myEntries
+      .filter((d) => d.payerId === user.id && d.debtorId !== user.id && d.status !== "settled")
+      .reduce((s, d) => s + (Number(d.amount) || 0), 0)
+  );
+  const netBalance = round2(totalOwedToMe - totalOwedByMe);
+
+  const filtered = statementFilter === "owe"
+    ? myEntries.filter((d) => d.debtorId === user.id && d.payerId !== user.id)
+    : statementFilter === "owed"
+      ? myEntries.filter((d) => d.payerId === user.id && d.debtorId !== user.id)
+      : myEntries;
+
+  const filterBar =
+    '<div class="chips" style="margin:0 0 14px 0;">' +
+    [
+      { id: "all", label: "All" },
+      { id: "owe", label: "You Owe" },
+      { id: "owed", label: "Owed to You" },
+    ]
+      .map((f) => '<button type="button" class="chip ' + (statementFilter === f.id ? "selected" : "") + '" data-stmt-filter="' + f.id + '">' + f.label + '</button>')
+      .join("") +
+    '</div>';
+
+  const netStrip =
+    '<div class="statement-net-strip">' +
+      '<div class="statement-net-card"><div class="statement-net-label">Open Payables</div><div class="statement-net-val" style="color:var(--owe);">₹' + totalOwedByMe + '</div></div>' +
+      '<div class="statement-net-card"><div class="statement-net-label">Open Receivables</div><div class="statement-net-val" style="color:var(--ok);">₹' + totalOwedToMe + '</div></div>' +
+      '<div class="statement-net-card"><div class="statement-net-label">Net Position</div><div class="statement-net-val" style="color:' + (netBalance >= 0 ? "var(--ok)" : "var(--owe)") + ';">' + (netBalance >= 0 ? "+" : "-") + "₹" + Math.abs(netBalance) + '</div></div>' +
+    '</div>';
+
+  const rowsHtml = filtered.length
+    ? filtered
         .map((h) => {
           const iOwe = h.debtorId === user.id && h.payerId !== user.id;
           const peer = iOwe ? getMemberName(h.payerId) : getMemberName(h.debtorId);
@@ -1206,21 +1243,23 @@ function renderStatementTab(user) {
             '<div class="line-block" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">' +
               '<div>' +
                 '<div style="font-weight:600;">' + escapeHtml(h.title || "Shared Bill") + '</div>' +
-                '<div style="font-size:0.78rem; color:var(--text-muted);">' + (iOwe ? "You Owe " + escapeHtml(peer) : "Owed to You by " + escapeHtml(peer)) + " \u00B7 " + escapeHtml(h.createdAt || "Recent") + '</div>' +
+                '<div style="font-size:0.78rem; color:var(--text-muted);">' + (iOwe ? "You Owe " + escapeHtml(peer) : "Owed to You by " + escapeHtml(peer)) + " · " + escapeHtml(h.createdAt || "Recent") + '</div>' +
               '</div>' +
               '<div style="text-align:right;">' +
-                '<div style="font-weight:700; color:' + amtColor + ';">' + (iOwe ? "-" : "+") + "\u20B9" + h.amount + '</div>' +
+                '<div style="font-weight:700; font-variant-numeric:tabular-nums; color:' + amtColor + ';">' + (iOwe ? "-" : "+") + "₹" + h.amount + '</div>' +
                 '<div style="font-size:0.72rem; color:var(--text-muted);">' + (h.status === "settled" ? "Settled" : h.status === "cash_requested" ? "Cash Requested" : "Open") + '</div>' +
               '</div>' +
             '</div>'
           );
         })
         .join("")
-    : '<div class="line-block" style="color:var(--text-muted);">No personal debt or split entries yet.</div>';
+    : '<div class="line-block" style="color:var(--text-muted);">No statement entries match this filter.</div>';
 
   return (
     '<div>' +
-      '<div class="section-bar"><h2>My Statement</h2><span>' + myEntries.length + ' personal entries</span></div>' +
+      '<div class="section-bar"><h2>My Statement</h2><span>' + filtered.length + ' entries</span></div>' +
+      netStrip +
+      filterBar +
       rowsHtml +
     '</div>'
   );

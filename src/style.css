@@ -1054,3 +1054,42 @@ svg path[fill="none"] {
     transform: none !important;
   }
 }
+
+
+/* === STEP 4: STATEMENT CLARITY & PROFILE POLISH === */
+.statement-net-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.statement-net-card {
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+}
+
+.statement-net-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.statement-net-val {
+  font-size: 1.05rem;
+  font-weight: 700;
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 460px) {
+  .statement-net-strip {
+    grid-template-columns: 1fr;
+  }
+}
