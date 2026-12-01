@@ -25,7 +25,65 @@ const ADMIN_PIN_KEY = "udhar_admin_pin_v1";
 const ADMIN_UNLOCK_KEY = "udhar_admin_unlocked_v1";
 const INVITE_CODES_KEY = "udhar_admin_invites_v1";
 const THEME_KEY = "udhar_theme_mode_v1";
+const PALETTE_KEY = "udhar_palette_v1";
 const DEMO_UPI_ID = "9408719207@ybl";
+
+const PALETTES = {
+  amethyst: {
+    label: "Amethyst",
+    accent: "#a855f7",
+    accentSecondary: "#ec4899",
+    accentHover: "#c084fc",
+    glow1: "rgba(168, 85, 247, 0.24)",
+    glow2: "rgba(236, 72, 153, 0.18)",
+    glow3: "rgba(56, 189, 248, 0.14)",
+  },
+  emerald: {
+    label: "Midnight Emerald",
+    accent: "#10b981",
+    accentSecondary: "#2e7d5b",
+    accentHover: "#34d399",
+    glow1: "rgba(16, 185, 129, 0.24)",
+    glow2: "rgba(46, 125, 91, 0.18)",
+    glow3: "rgba(20, 184, 166, 0.14)",
+  },
+  teal: {
+    label: "Teal Ocean",
+    accent: "#0fa3a8",
+    accentSecondary: "#2ed4c7",
+    accentHover: "#5eead4",
+    glow1: "rgba(15, 163, 168, 0.24)",
+    glow2: "rgba(46, 212, 199, 0.18)",
+    glow3: "rgba(56, 189, 248, 0.14)",
+  },
+  coral: {
+    label: "Sunset Coral",
+    accent: "#e25454",
+    accentSecondary: "#ff806a",
+    accentHover: "#fca5a5",
+    glow1: "rgba(226, 84, 84, 0.24)",
+    glow2: "rgba(255, 128, 106, 0.18)",
+    glow3: "rgba(251, 146, 60, 0.14)",
+  },
+  gold: {
+    label: "Champagne Gold",
+    accent: "#d1a450",
+    accentSecondary: "#a66b2e",
+    accentHover: "#f2d7a4",
+    glow1: "rgba(209, 164, 80, 0.24)",
+    glow2: "rgba(166, 107, 46, 0.18)",
+    glow3: "rgba(245, 158, 11, 0.14)",
+  },
+  copper: {
+    label: "Burnt Copper",
+    accent: "#d2693c",
+    accentSecondary: "#a14e22",
+    accentHover: "#e8a067",
+    glow1: "rgba(210, 105, 60, 0.24)",
+    glow2: "rgba(161, 78, 34, 0.18)",
+    glow3: "rgba(232, 160, 103, 0.14)",
+  },
+};
 
 const FIREBASE_CONFIG = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || "AIzaSyDg9yDla0yrbyjGlmH4FqXR1IvTwcOF_ps",
@@ -142,7 +200,7 @@ function saveInviteCodes(codes) {
 
 function generateAdminInviteCode() {
   const rand = Math.random().toString(36).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(2, 6);
-  const code = `UDHAR-${rand || "2026"}`;
+  const code = "UDHAR-" + (rand || "2026");
   const next = [code, ...getInviteCodes()].slice(0, 12);
   saveInviteCodes(next);
   return code;
@@ -205,7 +263,6 @@ function makeEmptyDraft(members = state.members) {
 function hydrateMembersWithLocalPfp(members) {
   return (members || []).map((m) => {
     if (!m) return m;
-    // Keep any existing dataUrl locally if user uploaded it on this device, and never push it to Firebase
     const localPfp = loadLocalPfpForMember(m);
     if (localPfp) return { ...m, avatarDataUrl: localPfp };
     if (typeof m.avatarDataUrl === "string" && m.avatarDataUrl.startsWith("data:image/")) {
@@ -271,6 +328,30 @@ let subtleAlertText = "";
 let subtleAlertTimer = null;
 const qrCache = new Map();
 const SEEN_ALERTS_PREFIX = "udhar_seen_alerts_v1_";
+
+function getPaletteId() {
+  try {
+    const id = localStorage.getItem(PALETTE_KEY) || "amethyst";
+    return PALETTES[id] ? id : "amethyst";
+  } catch {
+    return "amethyst";
+  }
+}
+
+function applyPalette(paletteId) {
+  const cleanId = PALETTES[paletteId] ? paletteId : "amethyst";
+  const p = PALETTES[cleanId];
+  try {
+    localStorage.setItem(PALETTE_KEY, cleanId);
+  } catch {}
+  const el = document.documentElement;
+  el.style.setProperty("--accent", p.accent);
+  el.style.setProperty("--accent-secondary", p.accentSecondary);
+  el.style.setProperty("--accent-hover", p.accentHover);
+  el.style.setProperty("--glow-1", p.glow1);
+  el.style.setProperty("--glow-2", p.glow2);
+  el.style.setProperty("--glow-3", p.glow3);
+}
 
 function getThemeMode() {
   try {
@@ -344,31 +425,31 @@ function getUserUnreadAlerts(uid) {
     if (!isDebtor && !isPayer) continue;
 
     if (isDebtor && d.status === "pending") {
-      const key = `new:${d.id}`;
+      const key = "new:" + d.id;
       if (!seen.has(key)) {
         alerts.push({
           key,
           debtId: d.id,
-          text: `New split "${d.title}": you owe ${getMemberName(d.payerId)} \u20B9${d.amount}`,
+          text: 'New split "' + d.title + '": you owe ' + getMemberName(d.payerId) + " \u20B9" + d.amount,
         });
       }
     } else if (isPayer && d.status === "cash_requested") {
-      const key = `cash:${d.id}`;
+      const key = "cash:" + d.id;
       if (!seen.has(key)) {
         alerts.push({
           key,
           debtId: d.id,
-          text: `${getMemberName(d.debtorId)} requested cash settlement of \u20B9${d.amount} for "${d.title}"`,
+          text: getMemberName(d.debtorId) + " requested cash settlement of \u20B9" + d.amount + ' for "' + d.title + '"',
         });
       }
     } else if ((isDebtor || isPayer) && d.status === "settled") {
-      const key = `settled:${d.id}`;
+      const key = "settled:" + d.id;
       if (!seen.has(key)) {
         const other = isDebtor ? getMemberName(d.payerId) : getMemberName(d.debtorId);
         alerts.push({
           key,
           debtId: d.id,
-          text: `Settled \u20B9${d.amount} with ${other} ("${d.title}")`,
+          text: "Settled \u20B9" + d.amount + " with " + other + ' ("' + d.title + '")',
         });
       }
     }
@@ -653,10 +734,10 @@ function resolveAvatarSrc(member) {
 function renderAvatar(member) {
   const src = resolveAvatarSrc(member);
   if (src) {
-    return `<img class="avatar" src="${src}" alt="${escapeHtml(member?.name || "User")}" referrerpolicy="no-referrer" />`;
+    return '<img class="avatar" src="' + src + '" alt="' + escapeHtml(member?.name || "User") + '" referrerpolicy="no-referrer" />';
   }
   const initial = (member?.name || "U").trim().charAt(0).toUpperCase();
-  return `<span class="avatar">${escapeHtml(initial)}</span>`;
+  return '<span class="avatar">' + escapeHtml(initial) + '</span>';
 }
 
 function compressAvatarFile(file, maxSize = 180) {
@@ -730,7 +811,7 @@ function computeShares(items) {
           : round2(perPortionCost * count);
       allocated = round2(allocated + share);
       totals[uid] = round2(totals[uid] + share);
-      breakdowns[uid].push(`${label}${count > 1 ? ` ${count}x` : ""} (\u20B9${share})`);
+      breakdowns[uid].push(label + (count > 1 ? " " + count + "x" : "") + " (\u20B9" + share + ")");
     });
   }
   return { totals, breakdowns };
@@ -759,7 +840,7 @@ function computeUserInsights(userId) {
 function buildUpiLink(debt) {
   const pa = getMemberUpi(debt.payerId) || DEMO_UPI_ID;
   const cleanAmt = Math.max(1, Math.round(Number(debt.amount || 0)));
-  return `upi://pay?pa=${encodeURIComponent(pa)}&pn=${encodeURIComponent(getMemberName(debt.payerId))}&am=${cleanAmt}&cu=INR`;
+  return "upi://pay?pa=" + encodeURIComponent(pa) + "&pn=" + encodeURIComponent(getMemberName(debt.payerId)) + "&am=" + cleanAmt + "&cu=INR";
 }
 
 async function hydrateQrs() {
@@ -767,7 +848,7 @@ async function hydrateQrs() {
     if (d.status === "settled" || d.fixedQrDataUrl) continue;
     const uri = buildUpiLink(d);
     if (!uri) continue;
-    const el = document.querySelector(`[data-qr-img="${d.id}"]`);
+    const el = document.querySelector('[data-qr-img="' + d.id + '"]');
     if (!el) continue;
     if (qrCache.has(uri)) {
       el.src = qrCache.get(uri);
@@ -792,7 +873,7 @@ function createDebts() {
     const amt = totals[m.id] || 0;
     if (amt <= 0) continue;
     const newDebtId = "d_" + Date.now() + "_" + (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID().slice(0, 8) : Date.now().toString(36));
-    if (state.session.userId) markAlertKeysSeen(state.session.userId, [`new:${newDebtId}`]);
+    if (state.session.userId) markAlertKeysSeen(state.session.userId, ["new:" + newDebtId]);
     state.debts.unshift({
       id: newDebtId,
       title: (title || "").trim() || "Shared Bill",
@@ -817,7 +898,7 @@ function createDebts() {
   localDraft = makeEmptyDraft(state.members);
   saveUserDraft();
   state.activeTab = "dues";
-  persistAndSync(`Split created: ${created} share${created > 1 ? "s" : ""}`);
+  persistAndSync("Split created: " + created + " share" + (created > 1 ? "s" : ""));
 }
 
 function enterLocalDemoSession() {
@@ -872,75 +953,74 @@ function enterLocalDemoSession() {
 }
 
 function renderContactFooter() {
-  return `
-    <div class="auth-contact-block">
-      <div class="dev-credit">Developed by Vatsal Gavit</div>
-      <div class="contact-links">
-        <a href="https://github.com/NONSTOPPEBLE" target="_blank" rel="noopener">GitHub</a>
-        <a href="https://www.linkedin.com/in/vatsal-gavit-787608274" target="_blank" rel="noopener">LinkedIn</a>
-        <a href="https://www.instagram.com/vatsal.gavitt/" target="_blank" rel="noopener">Instagram</a>
-      </div>
-    </div>
-  `;
+  return (
+    '<div class="auth-contact-block">' +
+      '<div class="dev-credit">Developed by Vatsal Gavit</div>' +
+      '<div class="contact-links">' +
+        '<a href="https://github.com/NONSTOPPEBLE" target="_blank" rel="noopener">GitHub</a>' +
+        '<a href="https://www.linkedin.com/in/vatsal-gavit-787608274" target="_blank" rel="noopener">LinkedIn</a>' +
+        '<a href="https://www.instagram.com/vatsal.gavitt/" target="_blank" rel="noopener">Instagram</a>' +
+      '</div>' +
+    '</div>'
+  );
 }
 
 function renderAuthScreen() {
   const s = state.session;
   const isAdminTab = s.pendingRole === "admin";
-  const syncNote = lastSyncError ? `<div style="margin-top:6px; color:var(--accent); font-size:0.78rem;">Sync: ${escapeHtml(lastSyncError)}</div>` : "";
+  const syncNote = lastSyncError
+    ? '<div style="margin-top:6px; color:var(--accent); font-size:0.78rem;">Sync: ' + escapeHtml(lastSyncError) + '</div>'
+    : "";
 
-  return `
-    <div class="auth-flow">
-      <div class="glass-panel">
-        <div class="auth-title">Udhar</div>
-        <div class="auth-subtitle">Sign in or join with an admin invitation code.${syncNote}</div>
+  const formBody = !isAdminTab
+    ? (
+        '<div class="field-group">' +
+          '<label for="authEmailInput">Email Address</label>' +
+          '<input id="authEmailInput" type="email" value="' + escapeHtml(s.pendingEmail || "") + '" placeholder="vatsalpro28@gmail.com" autocomplete="email" />' +
+        '</div>' +
+        '<div class="field-group">' +
+          '<label for="authHandleInput">Username (@userId)</label>' +
+          '<input id="authHandleInput" type="text" value="' + escapeHtml(s.pendingName || "") + '" placeholder="e.g. vatsalpro28" style="text-transform:lowercase;" autocomplete="username" />' +
+        '</div>' +
+        '<div class="field-group">' +
+          '<label for="authPasswordInput">Password</label>' +
+          '<input id="authPasswordInput" type="password" placeholder="Default: email before @ (e.g. vatsalpro28)" autocomplete="current-password" />' +
+        '</div>' +
+        '<div class="field-group">' +
+          '<label for="authInviteCodeInput">Admin Invite Code (required for new accounts)</label>' +
+          '<input id="authInviteCodeInput" type="text" placeholder="e.g. UDHAR-8K4P" style="text-transform:uppercase;" autocomplete="off" />' +
+        '</div>' +
+        '<button type="button" class="btn btn-primary" id="memberLoginBtn">Continue to Udhar</button>' +
+        '<button type="button" class="btn demo-btn" id="localDemoBtn">Try Local Demo (No Firebase Save)</button>' +
+        '<div class="otp-note">Existing members sign in directly. New members need a code generated by Admin. Sample UPI: <code>' + DEMO_UPI_ID + '</code>.</div>'
+      )
+    : (
+        '<div class="field-group">' +
+          '<label for="adminEmailInput">Admin Email</label>' +
+          '<input id="adminEmailInput" type="email" value="' + escapeHtml(s.pendingEmail || ADMIN_EMAIL) + '" />' +
+        '</div>' +
+        '<div class="field-group">' +
+          '<label for="adminPinInput">4-Digit Admin PIN</label>' +
+          '<input id="adminPinInput" type="password" inputmode="numeric" maxlength="4" placeholder="1234" />' +
+        '</div>' +
+        '<button type="button" class="btn btn-primary" id="adminSignInBtn">Sign In as Admin</button>' +
+        '<button type="button" class="btn demo-btn" id="localDemoBtn">Try Local Demo (No Firebase Save)</button>'
+      );
 
-        <div class="mode-bar">
-          <button type="button" class="mode-btn ${!isAdminTab ? "active" : ""}" data-role-mode="member">Member Sign In / Join</button>
-          <button type="button" class="mode-btn ${isAdminTab ? "active" : ""}" data-role-mode="admin">Admin Sign In</button>
-        </div>
-
-        ${
-          !isAdminTab
-            ? `
-              <div class="field-group">
-                <label for="authEmailInput">Email Address</label>
-                <input id="authEmailInput" type="email" value="${escapeHtml(s.pendingEmail || "")}" placeholder="vatsalpro28@gmail.com" autocomplete="email" />
-              </div>
-              <div class="field-group">
-                <label for="authHandleInput">Username (@userId)</label>
-                <input id="authHandleInput" type="text" value="${escapeHtml(s.pendingName || "")}" placeholder="e.g. vatsalpro28" style="text-transform:lowercase;" autocomplete="username" />
-              </div>
-              <div class="field-group">
-                <label for="authPasswordInput">Password</label>
-                <input id="authPasswordInput" type="password" placeholder="Default: email before @ (e.g. vatsalpro28)" autocomplete="current-password" />
-              </div>
-              <div class="field-group">
-                <label for="authInviteCodeInput">Admin Invite Code (required for new accounts)</label>
-                <input id="authInviteCodeInput" type="text" placeholder="e.g. UDHAR-8K4P" style="text-transform:uppercase;" autocomplete="off" />
-              </div>
-              <button type="button" class="btn btn-primary" id="memberLoginBtn">Continue to Udhar</button>
-              <button type="button" class="btn demo-btn" id="localDemoBtn">Try Local Demo (No Firebase Save)</button>
-              <div class="otp-note">Existing members sign in directly. New members need a code generated by Admin. Sample UPI: <code>${DEMO_UPI_ID}</code>.</div>
-            `
-            : `
-              <div class="field-group">
-                <label for="adminEmailInput">Admin Email</label>
-                <input id="adminEmailInput" type="email" value="${escapeHtml(s.pendingEmail || ADMIN_EMAIL)}" />
-              </div>
-              <div class="field-group">
-                <label for="adminPinInput">4-Digit Admin PIN</label>
-                <input id="adminPinInput" type="password" inputmode="numeric" maxlength="4" placeholder="1234" />
-              </div>
-              <button type="button" class="btn btn-primary" id="adminSignInBtn">Sign In as Admin</button>
-              <button type="button" class="btn demo-btn" id="localDemoBtn">Try Local Demo (No Firebase Save)</button>
-            `
-        }
-
-        ${renderContactFooter()}
-      </div>
-    </div>
-  `;
+  return (
+    '<div class="auth-flow">' +
+      '<div class="glass-panel">' +
+        '<div class="auth-title">Udhar</div>' +
+        '<div class="auth-subtitle">Sign in or join with an admin invitation code.' + syncNote + '</div>' +
+        '<div class="mode-bar">' +
+          '<button type="button" class="mode-btn ' + (!isAdminTab ? "active" : "") + '" data-role-mode="member">Member Sign In / Join</button>' +
+          '<button type="button" class="mode-btn ' + (isAdminTab ? "active" : "") + '" data-role-mode="admin">Admin Sign In</button>' +
+        '</div>' +
+        formBody +
+        renderContactFooter() +
+      '</div>' +
+    '</div>'
+  );
 }
 
 function renderSplitTab() {
@@ -955,101 +1035,88 @@ function renderSplitTab() {
   const presets = ["Chai & Snacks", "Dinner", "Travel", "Groceries"];
   const segColors = ["#a855f7", "#ec4899", "#38bdf8", "#f59e0b", "#10b981", "#fb7185"];
 
-  return `
-    <div>
-      <div class="section-bar">
-        <h2>Quick Split</h2>
-        <span style="color:var(--text-primary); font-weight:700;">\u20B9${round2(grandTotal)}</span>
-      </div>
-      <div class="preset-row">
-        ${presets.map((p) => `<button type="button" class="preset-pill ${localDraft.title === p ? "active" : ""}" data-preset-title="${escapeHtml(p)}">${escapeHtml(p)}</button>`).join("")}
-      </div>
-      <div class="grid-2" style="margin-bottom:8px;">
-        <div class="field-group">
-          <label for="billTitle">Bill Title</label>
-          <input id="billTitle" type="text" value="${escapeHtml(localDraft.title || "")}" placeholder="What was this for?" />
-        </div>
-        <div class="field-group">
-          <label for="billPayer">Paid By</label>
-          <select id="billPayer">
-            ${state.members.map((m) => `<option value="${escapeHtml(m.id)}" ${m.id === localDraft.payerId ? "selected" : ""}>${escapeHtml(m.name)}</option>`).join("")}
-          </select>
-        </div>
-      </div>
-      <div class="field-group" style="max-width:210px;">
-        <label for="billDue">Due Date</label>
-        <input id="billDue" type="date" value="${escapeHtml(localDraft.dueDate || "")}" />
-      </div>
-      ${localDraft.items
-        .map((item, idx) => {
-          const sharesMap = getItemSharesMap(item, state.members);
-          const totalPortions = Object.values(sharesMap).reduce((s, c) => s + c, 0);
-          const lineTotal = round2((Math.max(1, Number(item.qty) || 1)) * (Number(item.price) || 0));
-          const perPortion = totalPortions > 0 ? round2(lineTotal / totalPortions) : round2(lineTotal);
-          const allPicked = state.members.length > 0 && state.members.every((m) => (sharesMap[m.id] || 0) === 1);
-          const showQty = Boolean(item.showQty) || Number(item.qty) > 1;
+  const itemsHtml = localDraft.items
+    .map((item, idx) => {
+      const sharesMap = getItemSharesMap(item, state.members);
+      const totalPortions = Object.values(sharesMap).reduce((s, c) => s + c, 0);
+      const lineTotal = round2((Math.max(1, Number(item.qty) || 1)) * (Number(item.price) || 0));
+      const perPortion = totalPortions > 0 ? round2(lineTotal / totalPortions) : round2(lineTotal);
+      const allPicked = state.members.length > 0 && state.members.every((m) => (sharesMap[m.id] || 0) === 1);
+      const showQty = Boolean(item.showQty) || Number(item.qty) > 1;
 
-          return `
-            <div class="line-block">
-              <div style="display:grid; grid-template-columns: ${showQty ? "1.4fr 0.6fr 0.9fr" : "1.6fr 1fr"}; gap:8px; align-items:end;">
-                <div class="field-group" style="margin-bottom:6px;">
-                  <label>Item #${idx + 1}</label>
-                  <input type="text" data-item-name="${idx}" value="${escapeHtml(item.name || "")}" placeholder="e.g. Samosa, Cab" />
-                </div>
-                ${showQty ? `<div class="field-group" style="margin-bottom:6px;"><label>Qty</label><input type="number" min="1" data-item-qty="${idx}" value="${Number(item.qty) || 1}" /></div>` : ""}
-                <div class="field-group" style="margin-bottom:6px;">
-                  <label>${showQty ? "Rate (\u20B9)" : "Amount (\u20B9)"}</label>
-                  <input type="number" min="0" step="1" data-item-price="${idx}" value="${Number(item.price) || 0}" />
-                </div>
-              </div>
-              <div class="chips" style="margin:6px 0;">
-                <button type="button" class="chip ${allPicked ? "selected" : ""}" data-toggle-all="${idx}">Everyone 1x</button>
-                ${state.members
-                  .map((m) => {
-                    const count = sharesMap[m.id] || 0;
-                    const badge = count > 1 ? ` <span class="portion-pill">${count}x</span>` : "";
-                    return `<span class="chip ${count > 0 ? "selected" : ""}" data-toggle-p="${idx}:${escapeHtml(m.id)}">${escapeHtml(m.name)}${badge}</span>`;
-                  })
-                  .join("")}
-              </div>
-              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; font-size:0.82rem; color:var(--text-secondary);">
-                <span><b>\u20B9${lineTotal}</b> total · <b>\u20B9${perPortion}</b>/portion (${totalPortions}x) · <span style="color:var(--text-muted);">tap again for 2x</span></span>
-                <div style="display:flex; gap:6px;">
-                  ${totalPortions > 0 ? `<button type="button" class="btn btn-ghost btn-sm" data-reset-p="${idx}">Reset</button>` : ""}
-                  ${!showQty ? `<button type="button" class="btn btn-ghost btn-sm" data-enable-qty="${idx}">× Qty</button>` : ""}
-                  ${localDraft.items.length > 1 ? `<button type="button" class="btn btn-ghost btn-sm" data-rm-item="${idx}">Remove</button>` : ""}
-                </div>
-              </div>
-            </div>
-          `;
+      const qtyField = showQty
+        ? '<div class="field-group" style="margin-bottom:6px;"><label>Qty</label><input type="number" min="1" data-item-qty="' + idx + '" value="' + (Number(item.qty) || 1) + '" /></div>'
+        : "";
+
+      const chipsHtml = state.members
+        .map((m) => {
+          const count = sharesMap[m.id] || 0;
+          const badge = count > 1 ? ' <span class="portion-pill">' + count + 'x</span>' : "";
+          return '<span class="chip ' + (count > 0 ? "selected" : "") + '" data-toggle-p="' + idx + ":" + escapeHtml(m.id) + '">' + escapeHtml(m.name) + badge + "</span>";
         })
-        .join("")}
-      <div class="action-row" style="margin-bottom:16px;">
-        <button type="button" class="btn btn-sm" id="addItemBtn">+ Add Another Item</button>
-      </div>
-      <div class="line-block" style="border-top:1px solid var(--border-strong);">
-        <div style="display:flex; justify-content:space-between; font-size:0.84rem; color:var(--text-secondary);">
-          <span>Live Split Distribution</span>
-          <b>\u20B9${round2(grandTotal)}</b>
-        </div>
-        <div class="split-bar-track" aria-hidden="true">
-          ${state.members
-            .map((m, i) => {
-              const pct = grandTotal > 0 ? ((totals[m.id] || 0) / grandTotal) * 100 : 0;
-              return pct > 0 ? `<div class="split-bar-seg" style="width:${pct}%; background:${segColors[i % segColors.length]};"></div>` : "";
-            })
-            .join("")}
-        </div>
-        ${state.members
-          .map((m, i) => {
-            const dot = `<span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:${segColors[i % segColors.length]}; margin-right:6px;"></span>`;
-            return `<div style="display:flex; justify-content:space-between; font-size:0.86rem; color:var(--text-secondary); padding:3px 0;"><span>${dot}${escapeHtml(m.name)}${m.id === localDraft.payerId ? " (paid)" : ""}</span><b>\u20B9${totals[m.id] || 0}</b></div>`;
-          })
-          .join("")}
-      </div>
-      <button type="button" class="btn btn-primary" id="saveSplitBtn">Create &amp; Share Split</button>
-    </div>
-  `;
+        .join("");
+
+      return (
+        '<div class="line-block">' +
+          '<div style="display:grid; grid-template-columns: ' + (showQty ? "1.4fr 0.6fr 0.9fr" : "1.6fr 1fr") + '; gap:8px; align-items:end;">' +
+            '<div class="field-group" style="margin-bottom:6px;"><label>Item #' + (idx + 1) + '</label><input type="text" data-item-name="' + idx + '" value="' + escapeHtml(item.name || "") + '" placeholder="e.g. Samosa, Cab" /></div>' +
+            qtyField +
+            '<div class="field-group" style="margin-bottom:6px;"><label>' + (showQty ? "Rate (\u20B9)" : "Amount (\u20B9)") + '</label><input type="number" min="0" step="1" data-item-price="' + idx + '" value="' + (Number(item.price) || 0) + '" /></div>' +
+          '</div>' +
+          '<div class="chips" style="margin:6px 0;">' +
+            '<button type="button" class="chip ' + (allPicked ? "selected" : "") + '" data-toggle-all="' + idx + '">Everyone 1x</button>' +
+            chipsHtml +
+          '</div>' +
+          '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; font-size:0.82rem; color:var(--text-secondary);">' +
+            '<span><b>\u20B9' + lineTotal + '</b> total · <b>\u20B9' + perPortion + '</b>/portion (' + totalPortions + 'x) · <span style="color:var(--text-muted);">tap again for 2x</span></span>' +
+            '<div style="display:flex; gap:6px;">' +
+              (totalPortions > 0 ? '<button type="button" class="btn btn-ghost btn-sm" data-reset-p="' + idx + '">Reset</button>' : "") +
+              (!showQty ? '<button type="button" class="btn btn-ghost btn-sm" data-enable-qty="' + idx + '">\u00D7 Qty</button>' : "") +
+              (localDraft.items.length > 1 ? '<button type="button" class="btn btn-ghost btn-sm" data-rm-item="' + idx + '">Remove</button>' : "") +
+            '</div>' +
+          '</div>' +
+        '</div>'
+      );
+    })
+    .join("");
+
+  const barSegs = state.members
+    .map((m, i) => {
+      const pct = grandTotal > 0 ? ((totals[m.id] || 0) / grandTotal) * 100 : 0;
+      return pct > 0 ? '<div class="split-bar-seg" style="width:' + pct + '%; background:' + segColors[i % segColors.length] + ';"></div>' : "";
+    })
+    .join("");
+
+  const distRows = state.members
+    .map((m, i) => {
+      const dot = '<span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:' + segColors[i % segColors.length] + '; margin-right:6px;"></span>';
+      return '<div style="display:flex; justify-content:space-between; font-size:0.86rem; color:var(--text-secondary); padding:3px 0;"><span>' + dot + escapeHtml(m.name) + (m.id === localDraft.payerId ? " (paid)" : "") + '</span><b>\u20B9' + (totals[m.id] || 0) + '</b></div>';
+    })
+    .join("");
+
+  return (
+    '<div>' +
+      '<div class="section-bar"><h2>Quick Split</h2><span style="color:var(--text-primary); font-weight:700;">\u20B9' + round2(grandTotal) + '</span></div>' +
+      '<div class="preset-row">' +
+        presets.map((p) => '<button type="button" class="preset-pill ' + (localDraft.title === p ? "active" : "") + '" data-preset-title="' + escapeHtml(p) + '">' + escapeHtml(p) + '</button>').join("") +
+      '</div>' +
+      '<div class="grid-2" style="margin-bottom:8px;">' +
+        '<div class="field-group"><label for="billTitle">Bill Title</label><input id="billTitle" type="text" value="' + escapeHtml(localDraft.title || "") + '" placeholder="What was this for?" /></div>' +
+        '<div class="field-group"><label for="billPayer">Paid By</label><select id="billPayer">' +
+          state.members.map((m) => '<option value="' + escapeHtml(m.id) + '" ' + (m.id === localDraft.payerId ? "selected" : "") + '>' + escapeHtml(m.name) + '</option>').join("") +
+        '</select></div>' +
+      '</div>' +
+      '<div class="field-group" style="max-width:210px;"><label for="billDue">Due Date</label><input id="billDue" type="date" value="' + escapeHtml(localDraft.dueDate || "") + '" /></div>' +
+      itemsHtml +
+      '<div class="action-row" style="margin-bottom:16px;"><button type="button" class="btn btn-sm" id="addItemBtn">+ Add Another Item</button></div>' +
+      '<div class="line-block">' +
+        '<div style="display:flex; justify-content:space-between; font-size:0.84rem; color:var(--text-secondary);"><span>Live Split Distribution</span><b>\u20B9' + round2(grandTotal) + '</b></div>' +
+        '<div class="split-bar-track" aria-hidden="true">' + barSegs + '</div>' +
+        distRows +
+      '</div>' +
+      '<button type="button" class="btn btn-primary" id="saveSplitBtn">Create &amp; Share Split</button>' +
+    '</div>'
+  );
 }
 
 function renderDuesTab(currentUserId, isAdmin) {
@@ -1060,102 +1127,96 @@ function renderDuesTab(currentUserId, isAdmin) {
   const settledVisible = round2(list.filter((d) => d.status === "settled").reduce((s, d) => s + (Number(d.amount) || 0), 0));
   const clearedPct = totalVisible > 0 ? Math.round((settledVisible / totalVisible) * 100) : 0;
 
-  return `
-    <div>
-      <div class="section-bar">
-        <h2>${isAdmin ? "All Group Balances" : "Your Balances & Settlements"}</h2>
-        <span>${clearedPct}% cleared (\u20B9${settledVisible} / \u20B9${totalVisible})</span>
-      </div>
-      <div class="split-bar-track" style="margin-bottom:16px;">
-        <div class="split-bar-seg" style="width:${clearedPct}%; background:var(--ok);"></div>
-      </div>
-      ${list
-        .map((d) => {
-          const isPayer = d.payerId === currentUserId;
-          const isDebtor = d.debtorId === currentUserId && d.payerId !== currentUserId;
-          const upiUri = isDebtor ? buildUpiLink(d) : "";
-          const upiId = isDebtor ? (getMemberUpi(d.payerId) || DEMO_UPI_ID) : "";
-          const statusText = d.status === "settled" ? "Settled" : d.status === "cash_requested" ? "Cash Requested" : "Pending";
-          const cls = d.status === "settled" ? "debt-line" : d.debtorId === currentUserId ? "debt-line open-owe" : d.payerId === currentUserId ? "debt-line open-get" : "debt-line open-other";
+  const cardsHtml = list
+    .map((d) => {
+      const isPayer = d.payerId === currentUserId;
+      const isDebtor = d.debtorId === currentUserId && d.payerId !== currentUserId;
+      const upiUri = isDebtor ? buildUpiLink(d) : "";
+      const upiId = isDebtor ? (getMemberUpi(d.payerId) || DEMO_UPI_ID) : "";
+      const statusText = d.status === "settled" ? "Settled" : d.status === "cash_requested" ? "Cash Requested" : "Pending";
+      const cls = d.status === "settled" ? "debt-line" : d.debtorId === currentUserId ? "debt-line open-owe" : d.payerId === currentUserId ? "debt-line open-get" : "debt-line open-other";
 
-          return `
-            <div class="${cls}">
-              <div class="debt-top">
-                <div>
-                  <div style="font-weight:700;">${escapeHtml(getMemberName(d.debtorId))} → ${escapeHtml(getMemberName(d.payerId))}</div>
-                  <div style="font-size:0.8rem; color:var(--text-muted);">${escapeHtml(d.title)}${d.dueDate ? " · Due " + escapeHtml(d.dueDate) : ""}</div>
-                </div>
-                <div>
-                  <div class="debt-amount">\u20B9${d.amount}</div>
-                  <span class="badge ${d.status}">${statusText}</span>
-                </div>
-              </div>
-              <div style="font-size:0.8rem; color:var(--text-secondary); margin-top:6px;">${(d.itemsBreakdown || []).map((b) => escapeHtml(b)).join(" · ")}</div>
-              ${
-                isDebtor && d.status !== "settled" && (upiUri || d.fixedQrDataUrl)
-                  ? `
-                    <div class="action-row">
-                      ${upiUri ? `<a href="${upiUri}" class="btn btn-primary btn-sm">Pay \u20B9${d.amount} using QR / UPI</a>` : ""}
-                      ${upiId ? `<button type="button" class="btn btn-ghost btn-sm" data-copy-upi="${escapeHtml(upiId)}">Copy UPI ID</button>` : ""}
-                    </div>
-                    <div class="qr-line">
-                      ${d.fixedQrDataUrl ? `<img src="${d.fixedQrDataUrl}" alt="Payment QR" />` : `<img data-qr-img="${escapeHtml(d.id)}" alt="Auto UPI QR" />`}
-                      <div style="font-size:0.8rem; color:var(--text-secondary);">Scan or tap pay link for exact <b>\u20B9${d.amount}</b> to <b>${escapeHtml(getMemberName(d.payerId))}</b>.</div>
-                    </div>
-                  `
-                  : ""
-              }
-              <div class="action-row">
-                ${isDebtor && d.status === "pending" ? `<button type="button" class="btn btn-sm" data-req-cash="${escapeHtml(d.id)}">Pay in Cash</button>` : ""}
-                ${(isPayer || isAdmin) && d.status !== "settled" ? `<button type="button" class="btn btn-ok btn-sm" data-settle-debt="${escapeHtml(d.id)}">Mark Settled</button>` : ""}
-                ${isPayer && d.status !== "settled" ? `<label class="btn btn-ghost btn-sm" style="cursor:pointer;">Upload QR<input type="file" accept="image/*" data-upload-qr="${escapeHtml(d.id)}" hidden /></label>` : ""}
-                ${isAdmin ? `<button type="button" class="btn btn-ghost btn-sm" data-del-debt="${escapeHtml(d.id)}">Delete</button>` : ""}
-              </div>
-            </div>
-          `;
-        })
-        .join("")}
-    </div>
-  `;
+      const qrBlock = isDebtor && d.status !== "settled" && (upiUri || d.fixedQrDataUrl)
+        ? (
+            '<div class="action-row">' +
+              (upiUri ? '<a href="' + upiUri + '" class="btn btn-primary btn-sm">Pay \u20B9' + d.amount + ' using QR / UPI</a>' : "") +
+              (upiId ? '<button type="button" class="btn btn-ghost btn-sm" data-copy-upi="' + escapeHtml(upiId) + '">Copy UPI ID</button>' : "") +
+            '</div>' +
+            '<div class="qr-line">' +
+              (d.fixedQrDataUrl ? '<img src="' + d.fixedQrDataUrl + '" alt="Payment QR" />' : '<img data-qr-img="' + escapeHtml(d.id) + '" alt="Auto UPI QR" />') +
+              '<div style="font-size:0.8rem; color:var(--text-secondary);">Scan or tap pay link for exact <b>\u20B9' + d.amount + '</b> to <b>' + escapeHtml(getMemberName(d.payerId)) + '</b>.</div>' +
+            '</div>'
+          )
+        : "";
+
+      return (
+        '<div class="' + cls + '">' +
+          '<div class="debt-top">' +
+            '<div>' +
+              '<div style="font-weight:700;">' + escapeHtml(getMemberName(d.debtorId)) + " \u2192 " + escapeHtml(getMemberName(d.payerId)) + '</div>' +
+              '<div style="font-size:0.8rem; color:var(--text-muted);">' + escapeHtml(d.title) + (d.dueDate ? " \u00B7 Due " + escapeHtml(d.dueDate) : "") + '</div>' +
+            '</div>' +
+            '<div>' +
+              '<div class="debt-amount">\u20B9' + d.amount + '</div>' +
+              '<span class="badge ' + d.status + '">' + statusText + '</span>' +
+            '</div>' +
+          '</div>' +
+          '<div style="font-size:0.8rem; color:var(--text-secondary); margin-top:6px;">' + (d.itemsBreakdown || []).map((b) => escapeHtml(b)).join(" \u00B7 ") + '</div>' +
+          qrBlock +
+          '<div class="action-row">' +
+            (isDebtor && d.status === "pending" ? '<button type="button" class="btn btn-sm" data-req-cash="' + escapeHtml(d.id) + '">Pay in Cash</button>' : "") +
+            ((isPayer || isAdmin) && d.status !== "settled" ? '<button type="button" class="btn btn-ok btn-sm" data-settle-debt="' + escapeHtml(d.id) + '">Mark Settled</button>' : "") +
+            (isPayer && d.status !== "settled" ? '<label class="btn btn-ghost btn-sm" style="cursor:pointer;">Upload QR<input type="file" accept="image/*" data-upload-qr="' + escapeHtml(d.id) + '" hidden /></label>' : "") +
+            (isAdmin ? '<button type="button" class="btn btn-ghost btn-sm" data-del-debt="' + escapeHtml(d.id) + '">Delete</button>' : "") +
+          '</div>' +
+        '</div>'
+      );
+    })
+    .join("");
+
+  return (
+    '<div>' +
+      '<div class="section-bar"><h2>' + (isAdmin ? "All Group Balances" : "Your Balances & Settlements") + '</h2><span>' + clearedPct + '% cleared (\u20B9' + settledVisible + ' / \u20B9' + totalVisible + ')</span></div>' +
+      '<div class="split-bar-track" style="margin-bottom:16px;"><div class="split-bar-seg" style="width:' + clearedPct + '%; background:var(--ok);"></div></div>' +
+      cardsHtml +
+    '</div>'
+  );
 }
 
 function renderStatementTab(user) {
   const myEntries = state.debts.filter((d) => d.payerId === user.id || d.debtorId === user.id);
-  return `
-    <div>
-      <div class="section-bar">
-        <h2>My Statement</h2>
-        <span>${myEntries.length} personal entries</span>
-      </div>
-      ${
-        myEntries.length
-          ? myEntries
-              .map((h) => {
-                const iOwe = h.debtorId === user.id && h.payerId !== user.id;
-                const peer = iOwe ? getMemberName(h.payerId) : getMemberName(h.debtorId);
-                return `
-                  <div class="line-block" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-                    <div>
-                      <div style="font-weight:600;">${escapeHtml(h.title || "Shared Bill")}</div>
-                      <div style="font-size:0.78rem; color:var(--text-muted);">${iOwe ? "You Owe " + escapeHtml(peer) : "Owed to You by " + escapeHtml(peer)} · ${escapeHtml(h.createdAt || "Recent")}</div>
-                    </div>
-                    <div style="text-align:right;">
-                      <div style="font-weight:700; color:${iOwe ? "var(--accent)" : "var(--ok)"};">${iOwe ? "-" : "+"}\u20B9${h.amount}</div>
-                      <div style="font-size:0.72rem; color:var(--text-muted);">${h.status === "settled" ? "Settled" : h.status === "cash_requested" ? "Cash Requested" : "Open"}</div>
-                    </div>
-                  </div>
-                `;
-              })
-              .join("")
-          : '<div class="line-block" style="color:var(--text-muted);">No personal debt or split entries yet.</div>'
-      }
-    </div>
-  `;
+  const rowsHtml = myEntries.length
+    ? myEntries
+        .map((h) => {
+          const iOwe = h.debtorId === user.id && h.payerId !== user.id;
+          const peer = iOwe ? getMemberName(h.payerId) : getMemberName(h.debtorId);
+          const amtColor = iOwe ? "var(--owe)" : "var(--ok)";
+          return (
+            '<div class="line-block" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">' +
+              '<div>' +
+                '<div style="font-weight:600;">' + escapeHtml(h.title || "Shared Bill") + '</div>' +
+                '<div style="font-size:0.78rem; color:var(--text-muted);">' + (iOwe ? "You Owe " + escapeHtml(peer) : "Owed to You by " + escapeHtml(peer)) + " \u00B7 " + escapeHtml(h.createdAt || "Recent") + '</div>' +
+              '</div>' +
+              '<div style="text-align:right;">' +
+                '<div style="font-weight:700; color:' + amtColor + ';">' + (iOwe ? "-" : "+") + "\u20B9" + h.amount + '</div>' +
+                '<div style="font-size:0.72rem; color:var(--text-muted);">' + (h.status === "settled" ? "Settled" : h.status === "cash_requested" ? "Cash Requested" : "Open") + '</div>' +
+              '</div>' +
+            '</div>'
+          );
+        })
+        .join("")
+    : '<div class="line-block" style="color:var(--text-muted);">No personal debt or split entries yet.</div>';
+
+  return (
+    '<div>' +
+      '<div class="section-bar"><h2>My Statement</h2><span>' + myEntries.length + ' personal entries</span></div>' +
+      rowsHtml +
+    '</div>'
+  );
 }
 
 function renderProfileTab(user) {
   const stats = computeUserInsights(user.id);
-  const maxVal = Math.max(stats.paidWholeTotal, stats.receivedFromOthers, stats.currentDebt, 1);
   const history = state.debts.filter((d) => d.payerId === user.id || d.debtorId === user.id).slice(0, 12);
   const hasPfp = Boolean(resolveAvatarSrc(user));
   const isLight = getThemeMode() === "light";
@@ -1163,276 +1224,213 @@ function renderProfileTab(user) {
   const trackColor = isLight ? "rgba(15, 23, 42, 0.1)" : "rgba(255, 255, 255, 0.1)";
   const paidBarColor = isLight ? "#0f172a" : "#f8fafc";
 
-  return `
-    <div class="line-block">
-      <div class="profile-row">
-        ${renderAvatar(user)}
-        <div>
-          <div style="font-size:1.1rem; font-weight:700;">${escapeHtml(user.name)}</div>
-          <div style="font-size:0.84rem; color:var(--accent); font-weight:600;">@${escapeHtml(user.userId)}</div>
-          <div style="font-size:0.78rem; color:var(--text-muted);">${escapeHtml(user.email || "Member Account")}</div>
-        </div>
-      </div>
+  const recent = [...history].reverse().slice(-7);
+  const series = recent.length
+    ? recent.map((item) => {
+        const isOut = item.debtorId === user.id && item.payerId !== user.id;
+        return {
+          val: Number(item.amount) || 0,
+          label: (item.createdAt || "").slice(5) || "Item",
+          stroke: isOut ? "#ef4444" : "#10b981",
+        };
+      })
+    : [
+        { val: stats.paidWholeTotal, label: "Paid", stroke: "#f59e0b" },
+        { val: stats.receivedFromOthers, label: "Received", stroke: "#10b981" },
+        { val: stats.currentDebt, label: "Debt", stroke: "#ef4444" },
+      ];
+  const peak = Math.max(...series.map((p) => p.val), 1);
+  const w = 360;
+  const h = 132;
+  const topPad = 14;
+  const botPad = 24;
+  const plotH = h - topPad - botPad;
+  const stepX = series.length > 1 ? w / (series.length - 1) : w / 2;
+  const pts = series.map((p, idx) => {
+    const x = series.length > 1 ? idx * stepX : w / 2;
+    const y = topPad + plotH - (Math.max(0, p.val) / peak) * plotH;
+    return { x, y, val: p.val, label: p.label, stroke: p.stroke };
+  });
 
-      <div class="field-group">
-        <label>Profile Photo (Local Device Only)</label>
-        <div class="action-row" style="margin-top:0;">
-          <label class="btn btn-sm" style="cursor:pointer;">
-            ${isUploadingPfp ? "Saving Photo..." : "Upload Photo"}
-            <input type="file" accept="image/*" id="profileAvatarInput" hidden ${isUploadingPfp ? "disabled" : ""} />
-          </label>
-          ${hasPfp ? `<button type="button" class="btn btn-ghost btn-sm" id="clearAvatarBtn">Remove Photo</button>` : ""}
-        </div>
-        <div style="font-size:0.75rem; color:var(--text-muted);">Saved locally on your device only; never uploaded to Firebase.</div>
-      </div>
+  let pathD = "";
+  if (pts.length === 1) {
+    pathD = "M 0 " + pts[0].y.toFixed(1) + " L " + w + " " + pts[0].y.toFixed(1);
+  } else {
+    pathD = "M " + pts[0].x.toFixed(1) + " " + pts[0].y.toFixed(1);
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[i];
+      const p1 = pts[i + 1];
+      const midX = ((p0.x + p1.x) / 2).toFixed(1);
+      pathD += " C " + midX + " " + p0.y.toFixed(1) + ", " + midX + " " + p1.y.toFixed(1) + ", " + p1.x.toFixed(1) + " " + p1.y.toFixed(1);
+    }
+  }
+  const areaD = pathD + " L " + pts[pts.length - 1].x.toFixed(1) + " " + (topPad + plotH).toFixed(1) + " L " + pts[0].x.toFixed(1) + " " + (topPad + plotH).toFixed(1) + " Z";
+  const lineColor = series[series.length - 1]?.stroke || "#10b981";
 
-      <div class="field-group">
-        <label for="profileNameInput">Display Name</label>
-        <input id="profileNameInput" type="text" value="${escapeHtml(user.name)}" />
-      </div>
-      <div class="field-group">
-        <label for="profileUserIdInput">Unique @userId</label>
-        <input id="profileUserIdInput" type="text" value="${escapeHtml(user.userId)}" style="text-transform:lowercase;" />
-      </div>
-      <div class="field-group">
-        <label for="profileUpiInput">UPI ID</label>
-        <input id="profileUpiInput" type="text" value="${escapeHtml(user.upiId || "")}" placeholder="${DEMO_UPI_ID}" />
-      </div>
-      <div class="field-group">
-        <label for="profilePasswordInput">Password</label>
-        <input id="profilePasswordInput" type="text" value="${escapeHtml(user.password || defaultPasswordFromEmail(user.email))}" />
-      </div>
-      <div style="display:flex; gap:8px; flex-wrap:wrap;">
-        <button type="button" class="btn btn-primary" id="saveProfileBtn" style="flex:1;">Save Profile</button>
-        <button type="button" class="btn" id="enableNotifBtn">Enable Alerts</button>
-      </div>
-    </div>
+  const svgChart =
+    '<svg viewBox="0 0 ' + w + " " + h + '" width="100%" role="img" style="display:block; overflow:visible; margin-bottom:16px;">' +
+      '<defs><linearGradient id="udharAreaGrad" x1="0" y1="0" x2="0" y2="1">' +
+        '<stop offset="0%" stop-color="' + lineColor + '" stop-opacity="0.36" />' +
+        '<stop offset="100%" stop-color="' + lineColor + '" stop-opacity="0.02" />' +
+      '</linearGradient></defs>' +
+      '<line x1="0" y1="' + topPad + '" x2="' + w + '" y2="' + topPad + '" stroke="' + trackColor + '" stroke-dasharray="3 3" />' +
+      '<line x1="0" y1="' + (topPad + plotH / 2).toFixed(1) + '" x2="' + w + '" y2="' + (topPad + plotH / 2).toFixed(1) + '" stroke="' + trackColor + '" stroke-dasharray="3 3" />' +
+      '<line x1="0" y1="' + (topPad + plotH) + '" x2="' + w + '" y2="' + (topPad + plotH) + '" stroke="' + trackColor + '" />' +
+      '<path d="' + areaD + '" fill="url(#udharAreaGrad)" />' +
+      '<path d="' + pathD + '" fill="none" stroke="' + lineColor + '" stroke-width="2.5" stroke-linecap="round" />' +
+      pts.map((p) => (
+        '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="4" fill="' + p.stroke + '" stroke="' + paidBarColor + '" stroke-width="1.5" />' +
+        '<text x="' + p.x.toFixed(1) + '" y="' + (h - 4) + '" fill="' + labelColor + '" font-size="10" text-anchor="middle">' + escapeHtml(p.label) + '</text>'
+      )).join("") +
+    '</svg>';
 
-    <div class="line-block" style="margin-top:18px;">
-      <div class="section-bar" style="margin-top:0;">
-        <h2>Activity &amp; Settlement Graph</h2>
-        <span>Your history</span>
-      </div>
-      <div class="summary-strip" style="margin-bottom:14px;">
-        <div class="stat-item"><div class="stat-label">Paid Whole Bills</div><div class="stat-value">\u20B9${stats.paidWholeTotal}</div></div>
-        <div class="stat-item"><div class="stat-label">Sent to You</div><div class="stat-value get">\u20B9${stats.receivedFromOthers}</div></div>
-        <div class="stat-item"><div class="stat-label">Your Debt</div><div class="stat-value owe">\u20B9${stats.currentDebt}</div></div>
-      </div>
-      ${(() => {
-        const recent = [...history].reverse().slice(-7);
-        const series = recent.length
-          ? recent.map((item) => {
-              const isOut = item.debtorId === user.id && item.payerId !== user.id;
-              return {
-                val: Number(item.amount) || 0,
-                label: (item.createdAt || "").slice(5) || "Item",
-                stroke: isOut ? "#ef4444" : "#10b981",
-              };
-            })
-          : [
-              { val: stats.paidWholeTotal, label: "Paid", stroke: "#f59e0b" },
-              { val: stats.receivedFromOthers, label: "Received", stroke: "#10b981" },
-              { val: stats.currentDebt, label: "Debt", stroke: "#ef4444" },
-            ];
-        const peak = Math.max(...series.map((p) => p.val), 1);
-        const w = 360;
-        const h = 132;
-        const topPad = 14;
-        const botPad = 24;
-        const plotH = h - topPad - botPad;
-        const stepX = series.length > 1 ? w / (series.length - 1) : w / 2;
-        const pts = series.map((p, idx) => {
-          const x = series.length > 1 ? idx * stepX : w / 2;
-          const y = topPad + plotH - (Math.max(0, p.val) / peak) * plotH;
-          return { x, y, ...p };
-        });
-        let pathD = "";
-        if (pts.length === 1) {
-          pathD = `M 0 ${pts[0].y.toFixed(1)} L ${w} ${pts[0].y.toFixed(1)}`;
-        } else {
-          pathD = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
-          for (let i = 0; i < pts.length - 1; i++) {
-            const p0 = pts[i];
-            const p1 = pts[i + 1];
-            const midX = ((p0.x + p1.x) / 2).toFixed(1);
-            pathD += ` C ${midX} ${p0.y.toFixed(1)}, ${midX} ${p1.y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
-          }
-        }
-        const areaD = `${pathD} L ${pts[pts.length - 1].x.toFixed(1)} ${(topPad + plotH).toFixed(1)} L ${pts[0].x.toFixed(1)} ${(topPad + plotH).toFixed(1)} Z`;
-        const lineColor = series[series.length - 1]?.stroke || "#10b981";
-        return `
-          <svg viewBox="0 0 ${w} ${h}" width="100%" role="img" style="display:block; overflow:visible; margin-bottom:16px;">
-            <defs>
-              <linearGradient id="udharAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="${lineColor}" stop-opacity="0.36" />
-                <stop offset="100%" stop-color="${lineColor}" stop-opacity="0.02" />
-              </linearGradient>
-            </defs>
-            <line x1="0" y1="${topPad}" x2="${w}" y2="${topPad}" stroke="${trackColor}" stroke-dasharray="3 3" />
-            <line x1="0" y1="${(topPad + plotH / 2).toFixed(1)}" x2="${w}" y2="${(topPad + plotH / 2).toFixed(1)}" stroke="${trackColor}" stroke-dasharray="3 3" />
-            <line x1="0" y1="${topPad + plotH}" x2="${w}" y2="${topPad + plotH}" stroke="${trackColor}" />
-            <path d="${areaD}" fill="url(#udharAreaGrad)" />
-            <path d="${pathD}" fill="none" stroke="${lineColor}" stroke-width="2.5" stroke-linecap="round" />
-            ${pts.map((p) => `
-              <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4" fill="${p.stroke}" stroke="${paidBarColor}" stroke-width="1.5" />
-              <text x="${p.x.toFixed(1)}" y="${h - 4}" fill="${labelColor}" font-size="10" text-anchor="middle">${escapeHtml(p.label)}</text>
-            `).join("")}
-          </svg>
-        `;
-      })()}
+  const historyHtml = history.length
+    ? history
+        .map((hItem) => {
+          const incoming = hItem.payerId === user.id;
+          const peer = incoming ? getMemberName(hItem.debtorId) : getMemberName(hItem.payerId);
+          return (
+            '<div class="history-item">' +
+              '<div>' +
+                '<div style="font-weight:600;">' + escapeHtml(hItem.title) + '</div>' +
+                '<div style="font-size:0.76rem; color:var(--text-muted);">' + (incoming ? "From " + escapeHtml(peer) : "To " + escapeHtml(peer)) + " \u00B7 " + escapeHtml(hItem.createdAt || "Recent") + '</div>' +
+              '</div>' +
+              '<div style="text-align:right;">' +
+                '<div style="font-weight:700; color:' + (incoming ? "var(--ok)" : "var(--owe)") + ';">' + (incoming ? "+" : "-") + "\u20B9" + hItem.amount + '</div>' +
+                '<div style="font-size:0.72rem; color:var(--text-muted);">' + (hItem.status === "settled" ? "Settled" : "Open") + '</div>' +
+              '</div>' +
+            '</div>'
+          );
+        })
+        .join("")
+    : '<div style="font-size:0.84rem; color:var(--text-muted);">No split history yet.</div>';
 
-      <div class="section-bar" style="margin-top:8px;">
-        <h2>Transaction History</h2>
-        <span>${history.length} recent</span>
-      </div>
-      ${
-        history.length
-          ? history
-              .map((h) => {
-                const incoming = h.payerId === user.id;
-                const peer = incoming ? getMemberName(h.debtorId) : getMemberName(h.payerId);
-                return `
-                  <div class="history-item">
-                    <div>
-                      <div style="font-weight:600;">${escapeHtml(h.title)}</div>
-                      <div style="font-size:0.76rem; color:var(--text-muted);">${incoming ? "From " + escapeHtml(peer) : "To " + escapeHtml(peer)} · ${escapeHtml(h.createdAt || "Recent")}</div>
-                    </div>
-                    <div style="text-align:right;">
-                      <div style="font-weight:700; color:${incoming ? "var(--ok)" : "var(--owe)"};">${incoming ? "+" : "-"}\u20B9${h.amount}</div>
-                      <div style="font-size:0.72rem; color:var(--text-muted);">${h.status === "settled" ? "Settled" : "Open"}</div>
-                    </div>
-                  </div>
-                `;
-              })
-              .join("")
-          : '<div style="font-size:0.84rem; color:var(--text-muted);">No split history yet.</div>'
-      }
-    </div>
-  `;
+  return (
+    '<div class="line-block">' +
+      '<div class="profile-row">' +
+        renderAvatar(user) +
+        '<div>' +
+          '<div style="font-size:1.1rem; font-weight:700;">' + escapeHtml(user.name) + '</div>' +
+          '<div style="font-size:0.84rem; color:var(--accent); font-weight:600;">@' + escapeHtml(user.userId) + '</div>' +
+          '<div style="font-size:0.78rem; color:var(--text-muted);">' + escapeHtml(user.email || "Member Account") + '</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="field-group">' +
+        '<label>Profile Photo (Local Device Only)</label>' +
+        '<div class="action-row" style="margin-top:0;">' +
+          '<label class="btn btn-sm" style="cursor:pointer;">' + (isUploadingPfp ? "Saving Photo..." : "Upload Photo") + '<input type="file" accept="image/*" id="profileAvatarInput" hidden ' + (isUploadingPfp ? "disabled" : "") + ' /></label>' +
+          (hasPfp ? '<button type="button" class="btn btn-ghost btn-sm" id="clearAvatarBtn">Remove Photo</button>' : "") +
+        '</div>' +
+        '<div style="font-size:0.75rem; color:var(--text-muted);">Saved locally on your device only; never uploaded to Firebase.</div>' +
+      '</div>' +
+      '<div class="field-group"><label for="profileNameInput">Display Name</label><input id="profileNameInput" type="text" value="' + escapeHtml(user.name) + '" /></div>' +
+      '<div class="field-group"><label for="profileUserIdInput">Unique @userId</label><input id="profileUserIdInput" type="text" value="' + escapeHtml(user.userId) + '" style="text-transform:lowercase;" /></div>' +
+      '<div class="field-group"><label for="profileUpiInput">UPI ID</label><input id="profileUpiInput" type="text" value="' + escapeHtml(user.upiId || "") + '" placeholder="' + DEMO_UPI_ID + '" /></div>' +
+      '<div class="field-group"><label for="profilePasswordInput">Password</label><input id="profilePasswordInput" type="text" value="' + escapeHtml(user.password || defaultPasswordFromEmail(user.email)) + '" /></div>' +
+      '<div style="display:flex; gap:8px; flex-wrap:wrap;"><button type="button" class="btn btn-primary" id="saveProfileBtn" style="flex:1;">Save Profile</button><button type="button" class="btn" id="enableNotifBtn">Enable Alerts</button></div>' +
+    '</div>' +
+    '<div class="line-block" style="margin-top:18px;">' +
+      '<div class="section-bar" style="margin-top:0;"><h2>Activity &amp; Settlement Graph</h2><span>Your history</span></div>' +
+      '<div class="summary-strip" style="margin-bottom:14px;">' +
+        '<div class="stat-item"><div class="stat-label">Paid Whole Bills</div><div class="stat-value">\u20B9' + stats.paidWholeTotal + '</div></div>' +
+        '<div class="stat-item"><div class="stat-label">Sent to You</div><div class="stat-value get">\u20B9' + stats.receivedFromOthers + '</div></div>' +
+        '<div class="stat-item"><div class="stat-label">Your Debt</div><div class="stat-value owe">\u20B9' + stats.currentDebt + '</div></div>' +
+      '</div>' +
+      svgChart +
+      '<div class="section-bar" style="margin-top:8px;"><h2>Transaction History</h2><span>' + history.length + ' recent</span></div>' +
+      historyHtml +
+    '</div>'
+  );
 }
 
 function renderSettingsTab(activeUser, isAdmin) {
   const cfg = getFirebaseConfig();
   const inviteCodes = getInviteCodes();
+  const activePaletteId = getPaletteId();
+  const activePaletteLabel = PALETTES[activePaletteId]?.label || "Amethyst";
 
-  return `
-    <div>
-      <div class="section-bar">
-        <h2>UPI ID</h2>
-        <span>@${escapeHtml(activeUser.userId)}</span>
-      </div>
-      <div class="line-block">
-        <div class="field-group">
-          <label for="settingsUpiInput">Your UPI ID (for receiving payments)</label>
-          <input id="settingsUpiInput" type="text" value="${escapeHtml(activeUser.upiId || "")}" placeholder="${DEMO_UPI_ID}" />
-        </div>
-        <button type="button" class="btn btn-primary btn-sm" id="saveSettingsUpiBtn" style="width:auto;">Save UPI ID</button>
-      </div>
+  const paletteChips = Object.entries(PALETTES)
+    .map(([pid, p]) => '<button type="button" class="chip ' + (activePaletteId === pid ? "selected" : "") + '" data-palette-id="' + pid + '">' + escapeHtml(p.label) + '</button>')
+    .join("");
 
-      <div class="section-bar">
-        <h2>Group Members</h2>
-        <span>${state.members.length} active</span>
-      </div>
-      <div class="line-block">
-        <div class="chips">
-          ${state.members
-            .map(
-              (m) =>
-                `<span class="chip ${m.id === activeUser.id ? "selected" : ""}">${escapeHtml(m.name)} (@${escapeHtml(m.userId)})${
-                  isAdmin && m.id !== activeUser.id
-                    ? `<button type="button" class="btn-ghost" style="border:none; color:inherit; padding:0 2px; cursor:pointer;" data-rm-member="${escapeHtml(m.id)}">×</button>`
-                    : ""
-                }</span>`
-            )
-            .join("")}
-        </div>
-        ${
-          isAdmin
-            ? `<div class="grid-2" style="margin-top:12px;"><input id="newMemberName" type="text" placeholder="Member name" /><button type="button" class="btn" id="addMemberBtn">Add Member</button></div>`
-            : ""
-        }
-      </div>
+  const memberChips = state.members
+    .map((m) => (
+      '<span class="chip ' + (m.id === activeUser.id ? "selected" : "") + '">' +
+        escapeHtml(m.name) + " (@" + escapeHtml(m.userId) + ")" +
+        (isAdmin && m.id !== activeUser.id
+          ? '<button type="button" class="btn-ghost" style="border:none; color:inherit; padding:0 2px; cursor:pointer;" data-rm-member="' + escapeHtml(m.id) + '">\u00D7</button>'
+          : "") +
+      '</span>'
+    ))
+    .join("");
 
-      ${!isAdmin ? '<div class="line-block"><button type="button" class="btn btn-primary" id="unlockAdminBtn">Verify PIN</button></div>' : ""}
+  const adminBlock = isAdmin
+    ? (
+        '<div class="section-bar"><h2>Invitation Codes</h2><span>' + inviteCodes.length + ' active</span></div>' +
+        '<div class="line-block">' +
+          '<div style="font-size:0.82rem; color:var(--text-secondary); margin-bottom:10px;">Only codes generated here can be used by new accounts to join this room. Each code works once.</div>' +
+          '<button type="button" class="btn btn-primary btn-sm" id="genInviteCodeBtn" style="width:auto;">Generate Invite Code</button>' +
+          '<div class="chips" style="margin-top:12px;">' +
+            (inviteCodes.length
+              ? inviteCodes.map((code) => '<span class="chip" data-copy-invite="' + escapeHtml(code) + '">' + escapeHtml(code) + ' \u00B7 Copy</span>').join("")
+              : '<span style="font-size:0.8rem; color:var(--text-muted);">No active invite codes. Generate one above.</span>') +
+          '</div>' +
+        '</div>' +
+        '<div class="section-bar"><h2>Room Sync &amp; Security</h2><span>' + (state.session.isDemo ? "Local Demo" : syncMode === "cloud" ? (lastSyncError || "Cloud Live") : "Local Only") + '</span></div>' +
+        '<div class="line-block">' +
+          '<div class="action-row" style="margin-top:0; margin-bottom:12px;"><button type="button" class="btn btn-sm" id="changePinBtn">Change PIN</button><button type="button" class="btn btn-ghost btn-sm" id="lockAdminBtn">Lock Admin</button></div>' +
+          '<div class="field-group"><label for="syncRoomInput">Room ID</label><input id="syncRoomInput" type="text" value="' + escapeHtml(state.groupCode || "hostel-circle") + '" /></div>' +
+          '<div class="grid-2">' +
+            '<div class="field-group"><label for="syncApiKeyInput">API Key</label><input id="syncApiKeyInput" type="text" value="' + escapeHtml(cfg?.apiKey || "") + '" /></div>' +
+            '<div class="field-group"><label for="syncProjectIdInput">Project ID</label><input id="syncProjectIdInput" type="text" value="' + escapeHtml(cfg?.projectId || "") + '" /></div>' +
+          '</div>' +
+          '<div class="action-row"><button type="button" class="btn btn-sm" id="saveSyncBtn">Save Sync</button><button type="button" class="btn btn-ghost btn-sm" id="exportJsonBtn">Export JSON</button></div>' +
+        '</div>'
+      )
+    : "";
 
-      ${
-        isAdmin
-          ? `
-            <div class="section-bar">
-              <h2>Invitation Codes</h2>
-              <span>${inviteCodes.length} active</span>
-            </div>
-            <div class="line-block">
-              <div style="font-size:0.82rem; color:var(--text-secondary); margin-bottom:10px;">Only codes generated here can be used by new accounts to join this room. Each code works once.</div>
-              <button type="button" class="btn btn-primary btn-sm" id="genInviteCodeBtn" style="width:auto;">Generate Invite Code</button>
-              <div class="chips" style="margin-top:12px;">
-                ${
-                  inviteCodes.length
-                    ? inviteCodes
-                        .map(
-                          (code) =>
-                            `<span class="chip" data-copy-invite="${escapeHtml(code)}">${escapeHtml(code)} · Copy</span>`
-                        )
-                        .join("")
-                    : '<span style="font-size:0.8rem; color:var(--text-muted);">No active invite codes. Generate one above.</span>'
-                }
-              </div>
-            </div>
-
-            <div class="section-bar">
-              <h2>Room Sync &amp; Security</h2>
-              <span>${state.session.isDemo ? "Local Demo" : syncMode === "cloud" ? (lastSyncError || "Cloud Live") : "Local Only"}</span>
-            </div>
-            <div class="line-block">
-              <div class="action-row" style="margin-top:0; margin-bottom:12px;">
-                <button type="button" class="btn btn-sm" id="changePinBtn">Change PIN</button>
-                <button type="button" class="btn btn-ghost btn-sm" id="lockAdminBtn">Lock Admin</button>
-              </div>
-              <div class="field-group">
-                <label for="syncRoomInput">Room ID</label>
-                <input id="syncRoomInput" type="text" value="${escapeHtml(state.groupCode || "hostel-circle")}" />
-              </div>
-              <div class="grid-2">
-                <div class="field-group"><label for="syncApiKeyInput">API Key</label><input id="syncApiKeyInput" type="text" value="${escapeHtml(cfg?.apiKey || "")}" /></div>
-                <div class="field-group"><label for="syncProjectIdInput">Project ID</label><input id="syncProjectIdInput" type="text" value="${escapeHtml(cfg?.projectId || "")}" /></div>
-              </div>
-              <div class="action-row">
-                <button type="button" class="btn btn-sm" id="saveSyncBtn">Save Sync</button>
-                <button type="button" class="btn btn-ghost btn-sm" id="exportJsonBtn">Export JSON</button>
-              </div>
-            </div>
-          `
-          : ""
-      }
-    </div>
-  `;
+  return (
+    '<div>' +
+      '<div class="section-bar"><h2>Glass Palette</h2><span>' + escapeHtml(activePaletteLabel) + '</span></div>' +
+      '<div class="line-block"><div class="chips" style="margin-top:0;">' + paletteChips + '</div></div>' +
+      '<div class="section-bar"><h2>UPI ID</h2><span>@' + escapeHtml(activeUser.userId) + '</span></div>' +
+      '<div class="line-block">' +
+        '<div class="field-group"><label for="settingsUpiInput">Your UPI ID (for receiving payments)</label><input id="settingsUpiInput" type="text" value="' + escapeHtml(activeUser.upiId || "") + '" placeholder="' + DEMO_UPI_ID + '" /></div>' +
+        '<button type="button" class="btn btn-primary btn-sm" id="saveSettingsUpiBtn" style="width:auto;">Save UPI ID</button>' +
+      '</div>' +
+      '<div class="section-bar"><h2>Group Members</h2><span>' + state.members.length + ' active</span></div>' +
+      '<div class="line-block">' +
+        '<div class="chips">' + memberChips + '</div>' +
+        (isAdmin ? '<div class="grid-2" style="margin-top:12px;"><input id="newMemberName" type="text" placeholder="Member name" /><button type="button" class="btn" id="addMemberBtn">Add Member</button></div>' : "") +
+      '</div>' +
+      (!isAdmin ? '<div class="line-block"><button type="button" class="btn btn-primary" id="unlockAdminBtn">Verify PIN</button></div>' : "") +
+      adminBlock +
+    '</div>'
+  );
 }
 
 function renderBottomBar(activeTab, pendingCount) {
   const items = [
-    { id: "split", label: "Split", icon: "✂", badge: 0 },
-    { id: "dues", label: "Dues", icon: "₹", badge: pendingCount },
-    { id: "statement", label: "Statement", icon: "≡", badge: 0 },
-    { id: "profile", label: "Profile", icon: "○", badge: 0 },
+    { id: "split", label: "Split", icon: "\u2702", badge: 0 },
+    { id: "dues", label: "Dues", icon: "\u20B9", badge: pendingCount },
+    { id: "statement", label: "Statement", icon: "\u2261", badge: 0 },
+    { id: "profile", label: "Profile", icon: "\u25CB", badge: 0 },
   ];
-  return `
-    <nav class="bottom-nav" aria-label="Bottom Navigation">
-      ${items
-        .map(
-          (it) => `
-            <button type="button" class="bnav-btn ${activeTab === it.id ? "active" : ""}" data-nav="${it.id}">
-              ${it.badge > 0 ? `<span class="bnav-badge">${it.badge}</span>` : ""}
-              <span class="bnav-icon">${it.icon}</span>
-              <span>${it.label}</span>
-            </button>
-          `
-        )
-        .join("")}
-    </nav>
-  `;
+  return (
+    '<nav class="bottom-nav" aria-label="Bottom Navigation">' +
+      items.map((it) => (
+        '<button type="button" class="bnav-btn ' + (activeTab === it.id ? "active" : "") + '" data-nav="' + it.id + '">' +
+          (it.badge > 0 ? '<span class="bnav-badge">' + it.badge + '</span>' : "") +
+          '<span class="bnav-icon">' + it.icon + '</span>' +
+          '<span>' + it.label + '</span>' +
+        '</button>'
+      )).join("") +
+    '</nav>'
+  );
 }
 
 function render() {
+  applyPalette(getPaletteId());
   applyThemeMode(getThemeMode());
   syncActiveSessionWithMembers();
   const root = document.getElementById("app");
@@ -1469,75 +1467,55 @@ function render() {
 
   const toggleLabel = getThemeMode() === "light" ? "Dark" : "Light";
 
-  root.innerHTML = `
-    <header class="app-header">
-      <div class="app-header-inner">
-        <div class="brand-mark" id="homeBrandBtn">
-          <span class="brand-glyph">U</span>
-          <div>
-            <div class="brand-name">Udhar</div>
-            <div class="brand-meta">@${escapeHtml(activeUser.userId)}</div>
-          </div>
-        </div>
-        <nav class="desktop-nav">
-          ${TABS.map((t) => `<button type="button" class="nav-link ${state.activeTab === t.id ? "active" : ""}" data-nav="${t.id}">${t.label}${t.id === "dues" ? ` (${openDebts.length})` : ""}</button>`).join("")}
-        </nav>
-        <div class="header-controls">
-          <button type="button" class="theme-toggle-btn" id="themeToggleBtn" aria-label="Toggle color theme">${toggleLabel}</button>
-          <button type="button" class="btn btn-ghost btn-sm" id="signOutBtn">Log Out</button>
-          <button type="button" class="hamburger-btn" id="hamburgerBtn" aria-label="Toggle menu">${menuOpen ? "✕" : "☰"}</button>
-        </div>
-      </div>
-    </header>
+  const myAlerts = getUserUnreadAlerts(activeUser.id);
+  const alertBanner = myAlerts.length
+    ? (
+        '<div class="subtle-notice" style="border-left-color:var(--ok);">' +
+          '<div>' +
+            '<div style="font-size:0.74rem; font-weight:700; color:var(--ok); text-transform:uppercase; letter-spacing:0.04em;">Personal Alert (' + myAlerts.length + ')</div>' +
+            '<div>' + escapeHtml(myAlerts[0].text) + '</div>' +
+          '</div>' +
+          '<div style="display:flex; gap:6px; flex-shrink:0;">' +
+            '<button type="button" class="btn btn-sm" id="openMyAlertBtn">View</button>' +
+            '<button type="button" class="btn btn-ghost btn-sm" id="dismissUserAlertsBtn">\u2715</button>' +
+          '</div>' +
+        '</div>'
+      )
+    : "";
 
-    <div class="drawer-backdrop ${menuOpen ? "open" : ""}" id="drawerBackdrop"></div>
-    <aside class="nav-drawer ${menuOpen ? "open" : ""}" id="navDrawer">
-      <div class="drawer-head">
-        <div class="profile-row" style="border:none; padding:0; margin:0; gap:10px;">
-          ${renderAvatar(activeUser)}
-          <div>
-            <div style="font-weight:700;">${escapeHtml(activeUser.name)}</div>
-            <div style="font-size:0.78rem; color:var(--text-muted);">@${escapeHtml(activeUser.userId)}</div>
-          </div>
-        </div>
-        <button type="button" class="hamburger-btn" id="closeDrawerBtn">✕</button>
-      </div>
-      ${TABS.map((t) => `<button type="button" class="drawer-link ${state.activeTab === t.id ? "active" : ""}" data-nav="${t.id}"><span>${t.drawerLabel}</span><span>${t.id === "dues" ? openDebts.length : "→"}</span></button>`).join("")}
-    </aside>
+  const toastBanner = subtleAlertText
+    ? '<div class="subtle-notice"><span>' + escapeHtml(subtleAlertText) + '</span><button type="button" class="btn btn-ghost btn-sm" id="dismissNoticeBtn">\u2715</button></div>'
+    : "";
 
-    <main class="flow-wrap">
-      ${(() => {
-        const myAlerts = getUserUnreadAlerts(activeUser.id);
-        const alertBanner = myAlerts.length
-          ? `<div class="subtle-notice" style="border-left-color:var(--ok);">
-              <div>
-                <div style="font-size:0.74rem; font-weight:700; color:var(--ok); text-transform:uppercase; letter-spacing:0.04em;">Personal Alert (${myAlerts.length})</div>
-                <div>${escapeHtml(myAlerts[0].text)}</div>
-              </div>
-              <div style="display:flex; gap:6px; flex-shrink:0;">
-                <button type="button" class="btn btn-sm" id="openMyAlertBtn">View</button>
-                <button type="button" class="btn btn-ghost btn-sm" id="dismissUserAlertsBtn">✕</button>
-              </div>
-            </div>`
-          : "";
-        const toastBanner = subtleAlertText
-          ? `<div class="subtle-notice"><span>${escapeHtml(subtleAlertText)}</span><button type="button" class="btn btn-ghost btn-sm" id="dismissNoticeBtn">✕</button></div>`
-          : "";
-        return alertBanner + toastBanner;
-      })()}
-      ${
-        state.activeTab === "dues"
-          ? `<div class="summary-strip">
-              <div class="stat-item"><div class="stat-label">You Owe</div><div class="stat-value owe">\u20B9${round2(myOwe)}</div></div>
-              <div class="stat-item" style="text-align:right;"><div class="stat-label">Owed to You</div><div class="stat-value get">\u20B9${round2(owedToMe)}</div></div>
-            </div>`
-          : ""
-      }
-      ${tabContent}
-    </main>
+  const duesSummary = state.activeTab === "dues"
+    ? (
+        '<div class="summary-strip">' +
+          '<div class="stat-item"><div class="stat-label">You Owe</div><div class="stat-value owe">\u20B9' + round2(myOwe) + '</div></div>' +
+          '<div class="stat-item" style="text-align:right;"><div class="stat-label">Owed to You</div><div class="stat-value get">\u20B9' + round2(owedToMe) + '</div></div>' +
+        '</div>'
+      )
+    : "";
 
-    ${renderBottomBar(state.activeTab, myPendingCount)}
-  `;
+  root.innerHTML =
+    '<header class="app-header"><div class="app-header-inner">' +
+      '<div class="brand-mark" id="homeBrandBtn"><span class="brand-glyph">U</span><div><div class="brand-name">Udhar</div><div class="brand-meta">@' + escapeHtml(activeUser.userId) + '</div></div></div>' +
+      '<nav class="desktop-nav">' + TABS.map((t) => '<button type="button" class="nav-link ' + (state.activeTab === t.id ? "active" : "") + '" data-nav="' + t.id + '">' + t.label + (t.id === "dues" ? " (" + openDebts.length + ")" : "") + '</button>').join("") + '</nav>' +
+      '<div class="header-controls">' +
+        '<button type="button" class="theme-toggle-btn" id="themeToggleBtn" aria-label="Toggle color theme">' + toggleLabel + '</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" id="signOutBtn">Log Out</button>' +
+        '<button type="button" class="hamburger-btn" id="hamburgerBtn" aria-label="Toggle menu">' + (menuOpen ? "\u2715" : "\u2630") + '</button>' +
+      '</div>' +
+    '</div></header>' +
+    '<div class="drawer-backdrop ' + (menuOpen ? "open" : "") + '" id="drawerBackdrop"></div>' +
+    '<aside class="nav-drawer ' + (menuOpen ? "open" : "") + '" id="navDrawer">' +
+      '<div class="drawer-head">' +
+        '<div class="profile-row" style="border:none; padding:0; margin:0; gap:10px;">' + renderAvatar(activeUser) + '<div><div style="font-weight:700;">' + escapeHtml(activeUser.name) + '</div><div style="font-size:0.78rem; color:var(--text-muted);">@' + escapeHtml(activeUser.userId) + '</div></div></div>' +
+        '<button type="button" class="hamburger-btn" id="closeDrawerBtn">\u2715</button>' +
+      '</div>' +
+      TABS.map((t) => '<button type="button" class="drawer-link ' + (state.activeTab === t.id ? "active" : "") + '" data-nav="' + t.id + '"><span>' + t.drawerLabel + '</span><span>' + (t.id === "dues" ? openDebts.length : "\u2192") + '</span></button>').join("") +
+    '</aside>' +
+    '<main class="flow-wrap">' + alertBanner + toastBanner + duesSummary + tabContent + '</main>' +
+    renderBottomBar(state.activeTab, myPendingCount);
 
   bindMainEvents(activeUser);
   hydrateQrs();
@@ -1605,7 +1583,7 @@ function bindAuthEvents() {
         if (!matchesStored) {
           return window.alert("Incorrect password. Default password is your email prefix before @.");
         }
-        if (member.role === "admin" && !verifyAdminPin(`Enter 4-digit Admin PIN for ${ADMIN_EMAIL}:`)) return;
+        if (member.role === "admin" && !verifyAdminPin("Enter 4-digit Admin PIN for " + ADMIN_EMAIL + ":")) return;
         member = {
           ...member,
           userId: !state.members.some((x) => x.id !== member.id && sanitizeHandle(x.userId) === handle) ? handle : member.userId,
@@ -1619,7 +1597,7 @@ function bindAuthEvents() {
           return window.alert("New accounts require a valid Admin Invitation Code.");
         }
         if (state.members.some((x) => sanitizeHandle(x.userId) === handle)) {
-          return window.alert(`@${handle} is already taken. Pick another username.`);
+          return window.alert("@" + handle + " is already taken. Pick another username.");
         }
         member = makeMemberRecord({
           userId: handle,
@@ -1647,7 +1625,7 @@ function bindAuthEvents() {
   document.getElementById("adminSignInBtn")?.addEventListener("click", async () => {
     const email = (document.getElementById("adminEmailInput")?.value || "").trim().toLowerCase();
     const pin = (document.getElementById("adminPinInput")?.value || "").trim();
-    if (email !== ADMIN_EMAIL) return window.alert(`Only ${ADMIN_EMAIL} is authorized as Admin.`);
+    if (email !== ADMIN_EMAIL) return window.alert("Only " + ADMIN_EMAIL + " is authorized as Admin.");
     if (pin !== getAdminPin()) return window.alert("Incorrect Admin PIN.");
 
     await refreshFromCloudOnce();
@@ -1676,6 +1654,13 @@ function bindMainEvents(activeUser) {
     const t = e.target instanceof Element ? e.target : null;
     if (!t) return;
     const me = currentUser();
+
+    const palBtn = t.closest("[data-palette-id]");
+    if (palBtn) {
+      applyPalette(palBtn.getAttribute("data-palette-id"));
+      notify("Updated glass palette");
+      return render();
+    }
 
     if (t.closest("#themeToggleBtn")) {
       e.preventDefault();
@@ -1833,7 +1818,7 @@ function bindMainEvents(activeUser) {
       if (d) {
         d.status = "cash_requested";
         d.updatedAt = Date.now();
-        markAlertKeysSeen(me.id, [`cash:${d.id}`, `new:${d.id}`]);
+        markAlertKeysSeen(me.id, ["cash:" + d.id, "new:" + d.id]);
         persistAndSync("Cash payment requested");
       }
       return;
@@ -1845,7 +1830,7 @@ function bindMainEvents(activeUser) {
       if (d) {
         d.status = "settled";
         d.updatedAt = Date.now();
-        persistAndSync(`Settled \u20B9${d.amount}`);
+        persistAndSync("Settled \u20B9" + d.amount);
       }
       return;
     }
@@ -1865,7 +1850,7 @@ function bindMainEvents(activeUser) {
 
     if (t.closest("#genInviteCodeBtn")) {
       const code = generateAdminInviteCode();
-      notify(`Generated invite code: ${code}`);
+      notify("Generated invite code: " + code);
       return render();
     }
 
@@ -1873,7 +1858,7 @@ function bindMainEvents(activeUser) {
     if (copyInvite) {
       const code = copyInvite.getAttribute("data-copy-invite") || "";
       navigator.clipboard?.writeText(code).catch(() => {});
-      notify(`Copied invite code: ${code}`);
+      notify("Copied invite code: " + code);
       return;
     }
 
@@ -1894,7 +1879,7 @@ function bindMainEvents(activeUser) {
       const pwdVal = (document.getElementById("profilePasswordInput")?.value || "").trim();
       if (!nameVal) return window.alert("Display name cannot be empty.");
       if (handleVal && state.members.some((m) => m.id !== me.id && sanitizeHandle(m.userId) === handleVal)) {
-        return window.alert(`@${handleVal} is already taken.`);
+        return window.alert("@" + handleVal + " is already taken.");
       }
       me.name = nameVal;
       if (handleVal) me.userId = handleVal;
@@ -1929,7 +1914,7 @@ function bindMainEvents(activeUser) {
       if (inp) inp.value = "";
       saveState();
       syncUserRecordsToFirestore(added).catch(() => {});
-      notify(`Added ${rawName}`);
+      notify("Added " + rawName);
       return render();
     }
 
@@ -2085,6 +2070,7 @@ window.addEventListener("focus", () => {
   }
 });
 
+applyPalette(getPaletteId());
 applyThemeMode(getThemeMode());
 initCloudSync();
 render();
