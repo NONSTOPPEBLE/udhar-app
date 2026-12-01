@@ -891,7 +891,8 @@ function createDebts() {
   }
 
   if (!created) {
-    window.alert("Select at least one person on an item with price above \u20B90.");
+    notify("Select at least one person on an item with price above ₹0.");
+    render();
     return;
   }
 
@@ -1547,11 +1548,11 @@ function bindAuthEvents() {
     const rawPwd = (document.getElementById("authPasswordInput")?.value || "").trim();
     const inviteInput = (document.getElementById("authInviteCodeInput")?.value || "").trim().toUpperCase();
 
-    if (!email || !email.includes("@")) return window.alert("Enter a valid email address.");
+    if (!email || !email.includes("@")) { notify("Enter a valid email address."); return render(); }
     const defPwd = defaultPasswordFromEmail(email);
     const handle = sanitizeHandle(rawHandle || defPwd);
     const password = rawPwd || defPwd;
-    if (handle.length < 2) return window.alert("Enter a username of at least 2 characters.");
+    if (handle.length < 2) { notify("Enter a username of at least 2 characters."); return render(); }
 
     if (btn) {
       btn.disabled = true;
@@ -1587,7 +1588,7 @@ function bindAuthEvents() {
           ? hashSecret(password) === member.passwordHash
           : password === (member.password || defaultPasswordFromEmail(member.email));
         if (!matchesStored) {
-          return window.alert("Incorrect password. Default password is your email prefix before @.");
+          notify("Incorrect password. Default password is your email prefix before @."); return render();
         }
         if (member.role === "admin" && !verifyAdminPin("Enter 4-digit Admin PIN for " + ADMIN_EMAIL + ":")) return;
         member = {
@@ -1600,10 +1601,10 @@ function bindAuthEvents() {
         state.members = state.members.map((m) => (m.id === member.id ? member : m));
       } else {
         if (email !== ADMIN_EMAIL && !consumeInviteCode(inviteInput)) {
-          return window.alert("New accounts require a valid Admin Invitation Code.");
+          notify("New accounts require a valid Admin Invitation Code."); return render();
         }
         if (state.members.some((x) => sanitizeHandle(x.userId) === handle)) {
-          return window.alert("@" + handle + " is already taken. Pick another username.");
+          notify("@" + handle + " is already taken. Pick another username."); return render();
         }
         member = makeMemberRecord({
           userId: handle,
@@ -1631,8 +1632,8 @@ function bindAuthEvents() {
   document.getElementById("adminSignInBtn")?.addEventListener("click", async () => {
     const email = (document.getElementById("adminEmailInput")?.value || "").trim().toLowerCase();
     const pin = (document.getElementById("adminPinInput")?.value || "").trim();
-    if (email !== ADMIN_EMAIL) return window.alert("Only " + ADMIN_EMAIL + " is authorized as Admin.");
-    if (pin !== getAdminPin()) return window.alert("Incorrect Admin PIN.");
+    if (email !== ADMIN_EMAIL) { notify("Only " + ADMIN_EMAIL + " is authorized as Admin."); return render(); }
+    if (pin !== getAdminPin()) { notify("Incorrect Admin PIN."); return render(); }
 
     await refreshFromCloudOnce();
     sessionStorage.setItem(ADMIN_UNLOCK_KEY, "1");
@@ -1851,7 +1852,7 @@ function bindMainEvents(activeUser) {
     if (copyUpi) {
       const val = copyUpi.getAttribute("data-copy-upi") || "";
       navigator.clipboard?.writeText(val).catch(() => {});
-      return window.alert("UPI ID: " + val);
+      notify("Copied UPI ID: " + val); return render();
     }
 
     if (t.closest("#genInviteCodeBtn")) {
@@ -1883,9 +1884,9 @@ function bindMainEvents(activeUser) {
       const handleVal = sanitizeHandle(document.getElementById("profileUserIdInput")?.value || "");
       const upiVal = (document.getElementById("profileUpiInput")?.value || "").trim();
       const pwdVal = (document.getElementById("profilePasswordInput")?.value || "").trim();
-      if (!nameVal) return window.alert("Display name cannot be empty.");
+      if (!nameVal) { notify("Display name cannot be empty."); return render(); }
       if (handleVal && state.members.some((m) => m.id !== me.id && sanitizeHandle(m.userId) === handleVal)) {
-        return window.alert("@" + handleVal + " is already taken.");
+        notify("@" + handleVal + " is already taken."); return render();
       }
       me.name = nameVal;
       if (handleVal) me.userId = handleVal;
