@@ -1028,3 +1028,29 @@ svg path[fill="none"] {
     display: none !important;
   }
 }
+
+
+/* === STEP 3: LEDGER CARD CLARITY & DUES FILTER === */
+.debt-line,
+.history-item {
+  transition: border-color 0.18s ease, background 0.18s ease, transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.debt-line:hover,
+.history-item:hover {
+  border-color: var(--glass-border-bright);
+  transform: translateY(-1px);
+}
+
+.debt-amount,
+.stat-value {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .debt-line,
+  .history-item {
+    transition: none !important;
+    transform: none !important;
+  }
+}

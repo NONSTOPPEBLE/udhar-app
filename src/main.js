@@ -325,6 +325,7 @@ let unsubscribeCloud = null;
 let menuOpen = false;
 let isUploadingPfp = false;
 let subtleAlertText = "";
+let duesFilter = "all";
 let subtleAlertTimer = null;
 const qrCache = new Map();
 const SEEN_ALERTS_PREFIX = "udhar_seen_alerts_v1_";
@@ -1122,8 +1123,16 @@ function renderSplitTab() {
 }
 
 function renderDuesTab(currentUserId, isAdmin) {
-  const list = isAdmin ? state.debts : state.debts.filter((d) => d.debtorId === currentUserId || d.payerId === currentUserId);
-  if (!list.length) return '<div class="line-block" style="color:var(--text-muted);">No dues involving you right now.</div>';
+  const baseList = isAdmin ? state.debts : state.debts.filter((d) => d.debtorId === currentUserId || d.payerId === currentUserId);
+  const list = duesFilter === "open"
+    ? baseList.filter((d) => d.status !== "settled")
+    : duesFilter === "settled"
+      ? baseList.filter((d) => d.status === "settled")
+      : baseList;
+  const filterBar = '<div class="chips" style="margin:0 0 14px 0;">' +
+    ['all', 'open', 'settled'].map((f) => '<button type="button" class="chip ' + (duesFilter === f ? "selected" : "") + '" data-dues-filter="' + f + '">' + f.charAt(0).toUpperCase() + f.slice(1) + '</button>').join('') +
+    '</div>';
+  if (!list.length) return filterBar + '<div class="line-block" style="color:var(--text-muted);">No entries match this filter right now.</div>';
 
   const totalVisible = round2(list.reduce((s, d) => s + (Number(d.amount) || 0), 0));
   const settledVisible = round2(list.filter((d) => d.status === "settled").reduce((s, d) => s + (Number(d.amount) || 0), 0));
@@ -1179,7 +1188,7 @@ function renderDuesTab(currentUserId, isAdmin) {
   return (
     '<div>' +
       '<div class="section-bar"><h2>' + (isAdmin ? "All Group Balances" : "Your Balances & Settlements") + '</h2><span>' + clearedPct + '% cleared (\u20B9' + settledVisible + ' / \u20B9' + totalVisible + ')</span></div>' +
-      '<div class="split-bar-track" style="margin-bottom:16px;"><div class="split-bar-seg" style="width:' + clearedPct + '%; background:var(--ok);"></div></div>' +
+      '<div class="split-bar-track" style="margin-bottom:14px;"><div class="split-bar-seg" style="width:' + clearedPct + '%; background:var(--ok);"></div></div>' + filterBar +
       cardsHtml +
     '</div>'
   );
