@@ -1135,3 +1135,101 @@ svg path[fill="none"] {
   flex: 1;
   min-width: 0;
 }
+
+
+/* === PWA GLASS LAUNCH CURTAIN & TAB DISSOLVE (ZERO BOUNCE) === */
+#udharLaunchCurtain {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  background:
+    radial-gradient(circle at 28% 24%, var(--glow-1, rgba(168, 85, 247, 0.28)), transparent 55%),
+    radial-gradient(circle at 74% 76%, var(--glow-2, rgba(236, 72, 153, 0.22)), transparent 55%),
+    rgba(13, 14, 20, 0.88);
+  backdrop-filter: blur(28px) saturate(160%);
+  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  transition: opacity 0.42s cubic-bezier(0.16, 1, 0.3, 1), transform 0.42s cubic-bezier(0.16, 1, 0.3, 1), backdrop-filter 0.42s ease;
+  pointer-events: none;
+}
+
+#udharLaunchCurtain.hide {
+  opacity: 0;
+  transform: scale(1.035);
+  backdrop-filter: blur(0px);
+  -webkit-backdrop-filter: blur(0px);
+}
+
+.udhar-curtain-badge {
+  position: relative;
+  width: 74px;
+  height: 74px;
+  border-radius: 22px;
+  display: grid;
+  place-items: center;
+  font-size: 2rem;
+  font-weight: 800;
+  color: #fff;
+  background: linear-gradient(135deg, var(--accent, #a855f7), var(--accent-secondary, #ec4899));
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  box-shadow:
+    0 18px 40px rgba(0, 0, 0, 0.45),
+    0 0 32px var(--glow-1, rgba(168, 85, 247, 0.35)),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  overflow: hidden;
+}
+
+.udhar-curtain-badge::after {
+  content: "";
+  position: absolute;
+  top: -20%;
+  left: -80%;
+  width: 55%;
+  height: 140%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.45), transparent);
+  transform: rotate(22deg);
+  animation: udharCurtainSweep 0.75s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.udhar-curtain-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(248, 250, 252, 0.78);
+}
+
+@keyframes udharCurtainSweep {
+  to {
+    left: 145%;
+  }
+}
+
+@keyframes udharGlassViewIn {
+  from {
+    opacity: 0;
+    filter: blur(6px);
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: translateY(0);
+  }
+}
+
+.flow-wrap.view-transitioning {
+  animation: udharGlassViewIn 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #udharLaunchCurtain,
+  .flow-wrap.view-transitioning {
+    animation: none !important;
+    transition: none !important;
+  }
+}

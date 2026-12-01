@@ -328,6 +328,7 @@ let subtleAlertText = "";
 let duesFilter = "all";
 let statementFilter = "all";
 let statementQuery = "";
+let shouldAnimateView = true;
 let subtleAlertTimer = null;
 const qrCache = new Map();
 const SEEN_ALERTS_PREFIX = "udhar_seen_alerts_v1_";
@@ -1554,7 +1555,23 @@ function spawnBurst(el) {
 }
 
 function render() {
-  applyPalette(getPaletteId());
+  function showGlassLaunchCurtain() {
+  try {
+    if (document.getElementById("udharLaunchCurtain")) return;
+    const curtain = document.createElement("div");
+    curtain.id = "udharLaunchCurtain";
+    curtain.innerHTML = '<div class="udhar-curtain-badge">U</div><div class="udhar-curtain-label">Udhar</div>';
+    document.body.appendChild(curtain);
+    requestAnimationFrame(() => {
+      setTimeout(() => {
+        curtain.classList.add("hide");
+        setTimeout(() => curtain.remove(), 460);
+      }, 280);
+    });
+  } catch {}
+}
+
+applyPalette(getPaletteId());
   applyThemeMode(getThemeMode());
   syncActiveSessionWithMembers();
   const root = document.getElementById("app");
@@ -1639,9 +1656,10 @@ function render() {
       '</div>' +
       TABS.map((t) => '<button type="button" class="drawer-link ' + (state.activeTab === t.id ? "active" : "") + '" data-nav="' + t.id + '"><span>' + t.drawerLabel + '</span><span>' + (t.id === "dues" ? openDebts.length : "\u2192") + '</span></button>').join("") +
     '</aside>' +
-    '<main class="flow-wrap">' + alertBanner + toastBanner + duesSummary + tabContent + '</main>' +
+    '<main class="flow-wrap" + (shouldAnimateView ? " view-transitioning" : "") + ">' + alertBanner + toastBanner + duesSummary + tabContent + '</main>' +
     renderBottomBar(state.activeTab, myPendingCount);
 
+  shouldAnimateView = false;
   bindMainEvents(activeUser);
   hydrateQrs();
   animateCountUps();
@@ -1812,6 +1830,7 @@ function bindMainEvents(activeUser) {
 
     const nav = t.closest("[data-nav]");
     if (nav) {
+      shouldAnimateView = true;
       menuOpen = false;
       state.activeTab = nav.getAttribute("data-nav");
       saveLocalOnly();
@@ -2215,6 +2234,7 @@ window.addEventListener("focus", () => {
 
 applyPalette(getPaletteId());
 applyThemeMode(getThemeMode());
+showGlassLaunchCurtain();
 initCloudSync();
 render();
 
