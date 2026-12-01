@@ -839,37 +839,15 @@ body[data-theme="light"] .bnav-btn.active {
 }
 
 
-/* === STEP 2: SMOOTH INTRO & GLASS LOGIN === */
-@keyframes udharCardEnter {
-  0% {
+/* === STEP 2: CRISP ZERO-BOUNCE GLASS LOGIN === */
+@keyframes udharCrispFade {
+  from {
     opacity: 0;
-    transform: translateY(16px) scale(0.972);
+    transform: translateY(6px);
   }
-  70% {
+  to {
     opacity: 1;
-    transform: translateY(-2px) scale(1.004);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes udharOrbFloatA {
-  0%, 100% {
-    transform: translate(0, 0) scale(1);
-  }
-  50% {
-    transform: translate(12px, -10px) scale(1.06);
-  }
-}
-
-@keyframes udharOrbFloatB {
-  0%, 100% {
-    transform: translate(0, 0) scale(1);
-  }
-  50% {
-    transform: translate(-14px, 10px) scale(0.95);
+    transform: translateY(0);
   }
 }
 
@@ -892,8 +870,8 @@ body[data-theme="light"] .bnav-btn.active {
 .auth-orb {
   position: absolute;
   border-radius: 50%;
-  filter: blur(52px);
-  opacity: 0.55;
+  filter: blur(64px);
+  opacity: 0.42;
 }
 
 .auth-orb-1 {
@@ -902,7 +880,6 @@ body[data-theme="light"] .bnav-btn.active {
   top: 12%;
   left: 8%;
   background: radial-gradient(circle at 30% 30%, var(--accent), transparent 72%);
-  animation: udharOrbFloatA 7s ease-in-out infinite;
 }
 
 .auth-orb-2 {
@@ -911,18 +888,13 @@ body[data-theme="light"] .bnav-btn.active {
   bottom: 14%;
   right: 8%;
   background: radial-gradient(circle at 30% 30%, var(--accent-secondary), transparent 72%);
-  animation: udharOrbFloatB 8s ease-in-out infinite;
 }
 
 .auth-flow > .glass-panel {
   position: relative;
   z-index: 1;
   width: 100%;
-  animation: udharCardEnter 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.flow-wrap {
-  animation: udharCardEnter 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: udharCrispFade 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .auth-brand-row {
@@ -949,10 +921,7 @@ body[data-theme="light"] .bnav-btn.active {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .auth-flow > .glass-panel,
-  .flow-wrap,
-  .auth-orb-1,
-  .auth-orb-2 {
+  .auth-flow > .glass-panel {
     animation: none !important;
   }
 }
