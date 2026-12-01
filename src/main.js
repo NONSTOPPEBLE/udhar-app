@@ -1564,8 +1564,8 @@ function showGlassLaunchCurtain() {
     requestAnimationFrame(() => {
       setTimeout(() => {
         curtain.classList.add("hide");
-        setTimeout(() => curtain.remove(), 460);
-      }, 280);
+        setTimeout(() => curtain.remove(), 360);
+      }, 180);
     });
   } catch {}
 }
