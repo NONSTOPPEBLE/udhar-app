@@ -1455,6 +1455,42 @@ function animateCountUps() {
   });
 }
 
+
+function spawnBurst(el) {
+  try {
+    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const rect = el && el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+    const cx = rect ? rect.left + rect.width / 2 : window.innerWidth / 2;
+    const cy = rect ? rect.top + rect.height / 2 : window.innerHeight / 2;
+
+    const layer = document.createElement("div");
+    layer.className = "udhar-burst-layer";
+    const colors = [
+      getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#a855f7",
+      getComputedStyle(document.documentElement).getPropertyValue("--accent-secondary").trim() || "#ec4899",
+      getComputedStyle(document.documentElement).getPropertyValue("--ok").trim() || "#10b981",
+    ];
+    const count = 10;
+    for (let i = 0; i < count; i++) {
+      const angle = (Math.PI * 2 * i) / count;
+      const dist = 24 + (i % 3) * 10;
+      const dx = Math.cos(angle) * dist;
+      const dy = Math.sin(angle) * dist - 6;
+      const dot = document.createElement("span");
+      dot.className = "udhar-burst-dot";
+      dot.style.left = cx + "px";
+      dot.style.top = cy + "px";
+      dot.style.background = colors[i % colors.length];
+      dot.style.boxShadow = "0 0 8px " + colors[i % colors.length];
+      dot.style.setProperty("--dx", dx.toFixed(1) + "px");
+      dot.style.setProperty("--dy", dy.toFixed(1) + "px");
+      layer.appendChild(dot);
+    }
+    document.body.appendChild(layer);
+    setTimeout(() => layer.remove(), 560);
+  } catch {}
+}
+
 function render() {
   applyPalette(getPaletteId());
   applyThemeMode(getThemeMode());
@@ -1838,7 +1874,8 @@ function bindMainEvents(activeUser) {
       return render();
     }
 
-    if (t.closest("#saveSplitBtn")) return createDebts();
+    const splitBtn = t.closest("#saveSplitBtn");
+    if (splitBtn) { spawnBurst(splitBtn); return createDebts(); }
 
     const reqCash = t.closest("[data-req-cash]");
     if (reqCash) {
@@ -1858,6 +1895,7 @@ function bindMainEvents(activeUser) {
       if (d) {
         d.status = "settled";
         d.updatedAt = Date.now();
+        spawnBurst(settle);
         persistAndSync("Settled \u20B9" + d.amount);
       }
       return;

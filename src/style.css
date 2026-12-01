@@ -990,3 +990,41 @@ svg path[fill="none"] {
     display: none;
   }
 }
+
+
+/* === SUBTLE ACTION BURST (SPLIT CREATED / SETTLED) === */
+.udhar-burst-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 60;
+  overflow: hidden;
+}
+
+.udhar-burst-dot {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent);
+  transform: translate(-50%, -50%) scale(1);
+  animation: udharSparkFly 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes udharSparkFly {
+  0% {
+    opacity: 0.95;
+    transform: translate(-50%, -50%) translate(0px, 0px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate(var(--dx, 0px), var(--dy, -28px)) scale(0.2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .udhar-burst-layer {
+    display: none !important;
+  }
+}
