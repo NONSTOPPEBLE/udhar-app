@@ -1223,7 +1223,10 @@ function renderStatementTab(user) {
   });
 
   const searchBox =
-    '<div class="stmt-search-wrap"><input id="stmtSearchInput" class="stmt-search-input" type="search" value="' + escapeHtml(statementQuery) + '" placeholder="Search bill title, person, or ₹ amount..." /></div>';
+    '<div class="stmt-search-wrap">' +
+      '<input id="stmtSearchInput" class="stmt-search-input" type="search" value="' + escapeHtml(statementQuery) + '" placeholder="Search bill title, person, or ₹ amount..." />' +
+      (statementQuery ? '<button type="button" class="btn btn-ghost btn-sm" data-clear-stmt-q="1">Clear</button>' : '') +
+    '</div>';
 
   const filterBar =
     searchBox +
@@ -2101,7 +2104,14 @@ function bindMainEvents(activeUser) {
     if (!t) return;
     if (t.id === "stmtSearchInput") {
       statementQuery = t.value;
-      return render();
+      const pos = typeof t.selectionStart === "number" ? t.selectionStart : statementQuery.length;
+      render();
+      const nextInp = document.getElementById("stmtSearchInput");
+      if (nextInp) {
+        nextInp.focus();
+        try { nextInp.setSelectionRange(pos, pos); } catch {}
+      }
+      return;
     }
     if (t.id === "billTitle") {
       localDraft.title = t.value;

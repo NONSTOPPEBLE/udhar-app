@@ -1121,3 +1121,17 @@ svg path[fill="none"] {
     transform: none !important;
   }
 }
+
+
+/* === STEP 6: FINAL HARDENING & SEARCH FOCUS POLISH === */
+.stmt-search-wrap {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.stmt-search-input {
+  flex: 1;
+  min-width: 0;
+}
