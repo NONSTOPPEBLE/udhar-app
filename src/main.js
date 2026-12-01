@@ -939,13 +939,13 @@ function enterLocalDemoSession() {
   state.session = {
     loggedIn: true,
     userId: "demo_u1",
-    role: "admin",
+    role: "member",
     isDemo: true,
     pendingEmail: "",
     pendingName: "Vatsal",
-    pendingRole: "admin",
+    pendingRole: "member",
   };
-  sessionStorage.setItem(ADMIN_UNLOCK_KEY, "1");
+  sessionStorage.removeItem(ADMIN_UNLOCK_KEY);
   localDraft = makeEmptyDraft(state.members);
   state.activeTab = "split";
   notify("Local Demo active (not saved to Firebase)");
@@ -1345,8 +1345,10 @@ function renderProfileTab(user) {
 }
 
 function renderSettingsTab(activeUser, isAdmin) {
-  const cfg = getFirebaseConfig();
-  const inviteCodes = getInviteCodes();
+  const isDemo = Boolean(state.session?.isDemo);
+  if (isDemo) isAdmin = false;
+  const cfg = isDemo ? null : getFirebaseConfig();
+  const inviteCodes = isDemo ? [] : getInviteCodes();
   const activePaletteId = getPaletteId();
   const activePaletteLabel = PALETTES[activePaletteId]?.label || "Amethyst";
 
@@ -1404,7 +1406,9 @@ function renderSettingsTab(activeUser, isAdmin) {
         '<div class="chips">' + memberChips + '</div>' +
         (isAdmin ? '<div class="grid-2" style="margin-top:12px;"><input id="newMemberName" type="text" placeholder="Member name" /><button type="button" class="btn" id="addMemberBtn">Add Member</button></div>' : "") +
       '</div>' +
-      (!isAdmin ? '<div class="line-block"><button type="button" class="btn btn-primary" id="unlockAdminBtn">Verify PIN</button></div>' : "") +
+      (isDemo
+        ? '<div class="line-block" style="font-size:0.84rem; color:var(--text-muted);">Admin PIN, member management, and Firebase sync keys are disabled in Local Demo.</div>'
+        : (!isAdmin ? '<div class="line-block"><button type="button" class="btn btn-primary" id="unlockAdminBtn">Verify PIN</button></div>' : "")) +
       adminBlock +
     '</div>'
   );
@@ -1450,7 +1454,8 @@ function render() {
     return;
   }
 
-  const isAdmin = activeUser.role === "admin" && isAdminUnlocked();
+  const isDemo = Boolean(state.session?.isDemo);
+  const isAdmin = !isDemo && activeUser.role === "admin" && isAdminUnlocked();
   const visibleDebts = isAdmin ? state.debts : state.debts.filter((d) => d.debtorId === activeUser.id || d.payerId === activeUser.id);
   const openDebts = visibleDebts.filter((d) => d.status !== "settled");
   const myPendingCount = state.debts.filter((d) => d.status !== "settled" && d.debtorId === activeUser.id).length;
@@ -1928,7 +1933,11 @@ function bindMainEvents(activeUser) {
       }
     }
 
-    if (t.closest("#unlockAdminBtn") && verifyAdminPin()) return render();
+    if (t.closest("#unlockAdminBtn")) {
+      if (state.session?.isDemo) return;
+      if (verifyAdminPin()) return render();
+      return;
+    }
     if (t.closest("#changePinBtn")) {
       const next = window.prompt("Enter new 4-digit Admin PIN:", getAdminPin());
       if (next && /^\d{4}$/.test(next.trim())) {
