@@ -1600,16 +1600,21 @@ function ensurePreapprovedUsers() {
   let changed = false;
   for (const s of seeds) {
     const idx = state.users.findIndex(
-      (u) => String(u.email || "").toLowerCase() === s.email || u.id === s.id
+      (u) =>
+        String(u.email || "").trim().toLowerCase() === s.email ||
+        String(u.handle || "").trim().toLowerCase() === s.handle ||
+        u.id === s.id
     );
     if (idx === -1) {
       state.users.push({ ...s });
       changed = true;
     } else {
-      if (!state.users[idx].email) { state.users[idx].email = s.email; changed = true; }
-      if (!state.users[idx].handle) { state.users[idx].handle = s.handle; changed = true; }
-      if (!state.users[idx].password) { state.users[idx].password = s.password; changed = true; }
-      if (state.users[idx].active === false) { state.users[idx].active = true; changed = true; }
+      const cur = state.users[idx];
+      if (String(cur.email || "").trim().toLowerCase() !== s.email) { cur.email = s.email; changed = true; }
+      if (String(cur.handle || "").trim().toLowerCase() !== s.handle) { cur.handle = s.handle; changed = true; }
+      if (cur.password !== s.password) { cur.password = s.password; changed = true; }
+      if (!cur.name) { cur.name = s.name; changed = true; }
+      if (cur.active === false) { cur.active = true; changed = true; }
     }
   }
   return changed;
