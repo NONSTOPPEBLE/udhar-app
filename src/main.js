@@ -1435,6 +1435,26 @@ function renderBottomBar(activeTab, pendingCount) {
   );
 }
 
+
+function animateCountUps() {
+  document.querySelectorAll(".stat-value").forEach((el) => {
+    const raw = (el.textContent || "").replace(/[^0-9.]/g, "");
+    const target = Number(raw);
+    if (!target || Number.isNaN(target)) return;
+    const prefix = (el.textContent || "").includes("₹") ? "₹" : "";
+    const start = performance.now();
+    const dur = 320;
+    function step(now) {
+      const p = Math.min(1, (now - start) / dur);
+      const eased = 1 - Math.pow(1 - p, 3);
+      const cur = Math.round(target * eased * 100) / 100;
+      el.textContent = prefix + cur;
+      if (p < 1) requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+  });
+}
+
 function render() {
   applyPalette(getPaletteId());
   applyThemeMode(getThemeMode());
@@ -1526,6 +1546,7 @@ function render() {
 
   bindMainEvents(activeUser);
   hydrateQrs();
+  animateCountUps();
 }
 
 function bindAuthEvents() {

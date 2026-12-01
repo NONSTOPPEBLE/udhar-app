@@ -925,3 +925,68 @@ body[data-theme="light"] .bnav-btn.active {
     animation: none !important;
   }
 }
+
+
+/* === INFLUENCER-INSPIRED POLISH (LINE DRAW, SWEEP, CLIP REVEAL) === */
+@keyframes udharLineDraw {
+  from {
+    stroke-dashoffset: 640;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes udharClipNotice {
+  from {
+    opacity: 0;
+    clip-path: inset(0 0 100% 0 round 16px);
+  }
+  to {
+    opacity: 1;
+    clip-path: inset(0 0 0 0 round 16px);
+  }
+}
+
+.subtle-notice {
+  animation: udharClipNotice 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.btn-primary {
+  position: relative;
+  overflow: hidden;
+}
+
+.btn-primary::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -75%;
+  width: 50%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.24), transparent);
+  transform: skewX(-18deg);
+  transition: left 0.45s ease;
+  pointer-events: none;
+}
+
+.btn-primary:hover::after {
+  left: 130%;
+}
+
+svg path[fill="none"] {
+  stroke-dasharray: 640;
+  stroke-dashoffset: 0;
+  animation: udharLineDraw 0.65s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .subtle-notice,
+  svg path[fill="none"] {
+    animation: none !important;
+    stroke-dashoffset: 0 !important;
+  }
+  .btn-primary::after {
+    display: none;
+  }
+}
