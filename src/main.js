@@ -1009,8 +1009,9 @@ function renderAuthScreen() {
 
   return (
     '<div class="auth-flow">' +
+      '<div class="auth-orb-layer" aria-hidden="true"><span class="auth-orb auth-orb-1"></span><span class="auth-orb auth-orb-2"></span></div>' +
       '<div class="glass-panel">' +
-        '<div class="auth-title">Udhar</div>' +
+        '<div class="auth-brand-row"><span class="brand-glyph">U</span><div><div class="auth-badge-pill">Glass Ledger</div><div class="auth-title" style="line-height:1.15;">Udhar</div></div></div>' +
         '<div class="auth-subtitle">Sign in or join with an admin invitation code.' + syncNote + '</div>' +
         '<div class="mode-bar">' +
           '<button type="button" class="mode-btn ' + (!isAdminTab ? "active" : "") + '" data-role-mode="member">Member Sign In / Join</button>' +

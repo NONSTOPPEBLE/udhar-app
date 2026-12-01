@@ -837,3 +837,122 @@ body[data-theme="light"] .bnav-btn.active {
     flex-direction: column;
   }
 }
+
+
+/* === STEP 2: SMOOTH INTRO & GLASS LOGIN === */
+@keyframes udharCardEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(16px) scale(0.972);
+  }
+  70% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.004);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes udharOrbFloatA {
+  0%, 100% {
+    transform: translate(0, 0) scale(1);
+  }
+  50% {
+    transform: translate(12px, -10px) scale(1.06);
+  }
+}
+
+@keyframes udharOrbFloatB {
+  0%, 100% {
+    transform: translate(0, 0) scale(1);
+  }
+  50% {
+    transform: translate(-14px, 10px) scale(0.95);
+  }
+}
+
+.auth-flow {
+  position: relative;
+  min-height: calc(100vh - 48px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.auth-orb-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+}
+
+.auth-orb {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(52px);
+  opacity: 0.55;
+}
+
+.auth-orb-1 {
+  width: 240px;
+  height: 240px;
+  top: 12%;
+  left: 8%;
+  background: radial-gradient(circle at 30% 30%, var(--accent), transparent 72%);
+  animation: udharOrbFloatA 7s ease-in-out infinite;
+}
+
+.auth-orb-2 {
+  width: 220px;
+  height: 220px;
+  bottom: 14%;
+  right: 8%;
+  background: radial-gradient(circle at 30% 30%, var(--accent-secondary), transparent 72%);
+  animation: udharOrbFloatB 8s ease-in-out infinite;
+}
+
+.auth-flow > .glass-panel {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  animation: udharCardEnter 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.flow-wrap {
+  animation: udharCardEnter 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.auth-brand-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.auth-badge-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--text-primary);
+  background: var(--glass-bg-strong);
+  border: 1px solid var(--glass-border-bright);
+  margin-bottom: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-flow > .glass-panel,
+  .flow-wrap,
+  .auth-orb-1,
+  .auth-orb-2 {
+    animation: none !important;
+  }
+}
