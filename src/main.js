@@ -1620,6 +1620,68 @@ function ensurePreapprovedUsers() {
   return changed;
 }
 
+
+function tryPreapprovedPassThrough() {
+  const emailEl = document.querySelector("input[type='email'], input[name='email'], #loginEmail, #emailInput");
+  const userEl = document.querySelector("#loginHandle, #handleInput, #usernameInput, input[name='handle'], input[name='username']");
+  const passEl = document.querySelector("input[type='password'], input[name='password'], #loginPassword, #passwordInput");
+  const rawEmail = String((emailEl && emailEl.value) || "").trim().toLowerCase();
+  const rawUser = String((userEl && userEl.value) || "").trim().toLowerCase().replace(/^@/, "");
+  const rawPass = String((passEl && passEl.value) || "").trim();
+
+  const allowed = [
+    {
+      id: "u_mohak",
+      name: "Mohak",
+      handle: "mohak",
+      email: "mohakpatel83@gmail.com",
+      pass: "mohakpatel83",
+      role: "member",
+    },
+    {
+      id: "u_hem",
+      name: "Hem",
+      handle: "hem",
+      email: "hemkdarji8@gmail.com",
+      pass: "hemkdarji8",
+      role: "member",
+    },
+  ];
+
+  const match = allowed.find(
+    (a) =>
+      rawEmail === a.email ||
+      rawUser === a.handle ||
+      rawEmail === a.handle
+  );
+  if (!match) return false;
+  if (rawPass && rawPass !== match.pass && rawPass !== match.handle) return false;
+
+  ensurePreapprovedUsers();
+  let uObj = Array.isArray(state.users)
+    ? state.users.find((u) => u.id === match.id || String(u.email || "").toLowerCase() === match.email || String(u.handle || "").toLowerCase() === match.handle)
+    : null;
+  if (!uObj) {
+    uObj = { id: match.id, name: match.name, handle: match.handle, email: match.email, role: match.role, upi: "", avatar: "", active: true, password: match.pass };
+    state.users.push(uObj);
+  }
+  uObj.active = true;
+  if ("currentUserId" in state) state.currentUserId = uObj.id;
+  if ("activeUserId" in state) state.activeUserId = uObj.id;
+  if ("loggedInUserId" in state) state.loggedInUserId = uObj.id;
+  if ("sessionUserId" in state) state.sessionUserId = uObj.id;
+  try {
+    localStorage.setItem("udhar_current_user_id", uObj.id);
+    localStorage.setItem("udhar_active_user", uObj.id);
+    localStorage.setItem("udhar_session_user", JSON.stringify(uObj));
+  } catch {}
+  if (typeof persistState === "function") {
+    try { persistState(); } catch {}
+  }
+  render();
+  return true;
+}
+
 function render() {
   ensurePreapprovedUsers();
   
@@ -1712,6 +1774,11 @@ applyPalette(getPaletteId());
     renderBottomBar(state.activeTab, myPendingCount);
 
   shouldAnimateView = false;
+  document.querySelectorAll("form").forEach((f) => {
+    f.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+    });
+  });
   bindMainEvents(activeUser);
   hydrateQrs();
   animateCountUps();
