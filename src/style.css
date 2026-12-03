@@ -1284,3 +1284,52 @@ svg path[fill="none"] {
   padding: 6px 10px;
   cursor: pointer;
 }
+
+
+/* === CONCENTRIC BORDER-RADIUS SYSTEM === */
+:root {
+  --r-card: 24px;
+  --r-inner: 15px;
+  --r-control: 12px;
+  --r-compact: 10px;
+}
+
+.card,
+.glass-card,
+.auth-card,
+.due-card,
+.stmt-card,
+.panel {
+  border-radius: var(--r-card);
+}
+
+.split-meta-drawer,
+.item-card,
+.split-item-box,
+.personal-alert,
+.alert-card,
+.balance-card,
+.stat-card {
+  border-radius: var(--r-inner);
+}
+
+.card input:not([type="checkbox"]):not([type="radio"]),
+.card select,
+.card textarea,
+.auth-card input,
+.auth-card select,
+.split-meta-pill,
+.stmt-search-input,
+.btn-primary,
+.btn-secondary,
+.btn-block {
+  border-radius: var(--r-control);
+}
+
+.due-card .btn,
+.stmt-card .btn,
+.personal-alert .btn,
+.stmt-search-wrap .btn,
+.bottom-nav .nav-item {
+  border-radius: var(--r-compact);
+}
