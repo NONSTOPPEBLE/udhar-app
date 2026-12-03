@@ -1556,6 +1556,12 @@ function spawnBurst(el) {
   } catch {}
 }
 
+
+
+
+
+
+
 function showGlassLaunchCurtain() {
   try {
     if (document.getElementById("udharLaunchCurtain")) return;
@@ -1571,7 +1577,6 @@ function showGlassLaunchCurtain() {
     });
   } catch {}
 }
-
 
 function ensurePreapprovedUsers() {
   if (!Array.isArray(state.users)) state.users = [];
@@ -1622,7 +1627,6 @@ function ensurePreapprovedUsers() {
   return changed;
 }
 
-
 function tryPreapprovedPassThrough() {
   const emailEl = document.querySelector("input[type='email'], input[name='email'], #loginEmail, #emailInput");
   const userEl = document.querySelector("#loginHandle, #handleInput, #usernameInput, input[name='handle'], input[name='username']");
@@ -1632,29 +1636,12 @@ function tryPreapprovedPassThrough() {
   const rawPass = String((passEl && passEl.value) || "").trim();
 
   const allowed = [
-    {
-      id: "u_mohak",
-      name: "Mohak",
-      handle: "mohak",
-      email: "mohakpatel83@gmail.com",
-      pass: "mohakpatel83",
-      role: "member",
-    },
-    {
-      id: "u_hem",
-      name: "Hem",
-      handle: "hem",
-      email: "hemkdarji8@gmail.com",
-      pass: "hemkdarji8",
-      role: "member",
-    },
+    { id: "u_mohak", name: "Mohak", handle: "mohak", email: "mohakpatel83@gmail.com", pass: "mohakpatel83", role: "member" },
+    { id: "u_hem", name: "Hem", handle: "hem", email: "hemkdarji8@gmail.com", pass: "hemkdarji8", role: "member" },
   ];
 
   const match = allowed.find(
-    (a) =>
-      rawEmail === a.email ||
-      rawUser === a.handle ||
-      rawEmail === a.handle
+    (a) => rawEmail === a.email || rawUser === a.handle || rawEmail === a.handle
   );
   if (!match) return false;
   if (rawPass && rawPass !== match.pass && rawPass !== match.handle) return false;
@@ -1668,10 +1655,9 @@ function tryPreapprovedPassThrough() {
     state.users.push(uObj);
   }
   uObj.active = true;
-  if ("currentUserId" in state) state.currentUserId = uObj.id;
-  if ("activeUserId" in state) state.activeUserId = uObj.id;
-  if ("loggedInUserId" in state) state.loggedInUserId = uObj.id;
-  if ("sessionUserId" in state) state.sessionUserId = uObj.id;
+  for (const key of ["currentUserId", "activeUserId", "loggedInUserId", "sessionUserId"]) {
+    if (key in state) state[key] = uObj.id;
+  }
   try {
     localStorage.setItem("udhar_current_user_id", uObj.id);
     localStorage.setItem("udhar_active_user", uObj.id);
@@ -1680,11 +1666,13 @@ function tryPreapprovedPassThrough() {
   if (typeof persistState === "function") {
     try { persistState(); } catch {}
   }
+  shouldAnimateView = true;
   render();
   return true;
 }
 
 function render() {
+  ensurePreapprovedUsers();
   ensurePreapprovedUsers();
   
 applyPalette(getPaletteId());
