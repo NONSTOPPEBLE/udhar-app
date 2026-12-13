@@ -1,7 +1,13 @@
 {
   "name": "udhar-app",
   "version": "1.0.0",
-  "private": true,
+  "description": "A glassmorphic, local-first group expense splitter and UPI settlement ledger built with Vanilla JS, Vite, and Firebase Firestore.",
+  "license": "MIT",
+  "homepage": "https://nonstoppeble.github.io/udhar-app/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/NONSTOPPEBLE/udhar-app.git"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",
