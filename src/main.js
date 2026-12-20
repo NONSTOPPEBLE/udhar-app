@@ -859,10 +859,9 @@ function computeUserInsights(userId) {
 
 const UPI_VPA_RE = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z]{2,64}$/;
 function buildUpiLink(debt) {
-  const rawPa = String(getMemberUpi(debt.payerId) || DEMO_UPI_ID || "").trim();
-  const pa = UPI_VPA_RE.test(rawPa) ? rawPa : DEMO_UPI_ID;
+  const pa = String(getMemberUpi(debt.payerId) || "").trim();
   if (!UPI_VPA_RE.test(pa)) return "";
-  const cleanAmt = Math.max(1, Math.round(Number(debt.amount || 0)));
+  const cleanAmt = Math.max(0.01, Math.round(Number(debt.amount || 0) * 100) / 100).toFixed(2);
   return "upi://pay?pa=" + encodeURIComponent(pa) + "&pn=" + encodeURIComponent(getMemberName(debt.payerId)) + "&am=" + cleanAmt + "&cu=INR";
 }
 
