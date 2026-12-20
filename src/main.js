@@ -1,14 +1,21 @@
-window.addEventListener("error", (ev) => {
+function renderFatalBanner(title, message) {
   const root = document.getElementById("app") || document.body;
-  if (root && !root.innerHTML.trim()) {
-    root.innerHTML = '<div style="padding:20px;font-family:sans-serif;color:#f8fafc;background:#0d0e14;min-height:100vh;"><h3>Udhar Startup Error</h3><pre style="white-space:pre-wrap;color:#fda4af;">' + String(ev.message || ev.error || "Unknown error") + '</pre></div>';
-  }
+  if (!root || root.textContent.trim() || root.children.length > 0) return;
+  const wrap = document.createElement("div");
+  wrap.style.cssText = "padding:20px;font-family:sans-serif;color:#f8fafc;background:#0d0e14;min-height:100vh;";
+  const h3 = document.createElement("h3");
+  h3.textContent = title;
+  const pre = document.createElement("pre");
+  pre.style.cssText = "white-space:pre-wrap;color:#fda4af;";
+  pre.textContent = String(message || "Unknown error");
+  wrap.append(h3, pre);
+  root.append(wrap);
+}
+window.addEventListener("error", (ev) => {
+  renderFatalBanner("Udhar Startup Error", ev.message || ev.error || "Unknown error");
 });
 window.addEventListener("unhandledrejection", (ev) => {
-  const root = document.getElementById("app") || document.body;
-  if (root && !root.innerHTML.trim()) {
-    root.innerHTML = '<div style="padding:20px;font-family:sans-serif;color:#f8fafc;background:#0d0e14;min-height:100vh;"><h3>Udhar Async Error</h3><pre style="white-space:pre-wrap;color:#fda4af;">' + String(ev.reason?.message || ev.reason || "Promise rejected") + '</pre></div>';
-  }
+  renderFatalBanner("Udhar Async Error", ev.reason?.message || ev.reason || "Promise rejected");
 });
 
 import QRCode from "qrcode";
@@ -704,7 +711,7 @@ async function refreshFromCloudOnce() {
   }
 }
 
-const getAdminPin = () => localStorage.getItem(ADMIN_PIN_KEY) || "1234";
+const getAdminPin = () => String(localStorage.getItem(ADMIN_PIN_KEY) || "").trim();
 const setAdminPin = (p) => localStorage.setItem(ADMIN_PIN_KEY, String(p).trim());
 const isAdminUnlocked = () => sessionStorage.getItem(ADMIN_UNLOCK_KEY) === "1";
 
@@ -712,7 +719,14 @@ function verifyAdminPin(promptText = "Enter 4-digit Admin PIN:") {
   if (isAdminUnlocked()) return true;
   const entered = window.prompt(promptText);
   if (entered === null) return false;
-  if (entered.trim() === getAdminPin()) {
+  const stored = getAdminPin();
+  if (!stored) {
+    if (!/^\d{4}$/.test(entered.trim())) { window.alert("Choose a 4-digit PIN."); return false; }
+    setAdminPin(entered.trim());
+    sessionStorage.setItem(ADMIN_UNLOCK_KEY, "1");
+    return true;
+  }
+  if (entered.trim() === stored) {
     sessionStorage.setItem(ADMIN_UNLOCK_KEY, "1");
     return true;
   }
@@ -843,8 +857,11 @@ function computeUserInsights(userId) {
   return { paidWholeTotal, receivedFromOthers, awaitingFromOthers, currentDebt };
 }
 
+const UPI_VPA_RE = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z]{2,64}$/;
 function buildUpiLink(debt) {
-  const pa = getMemberUpi(debt.payerId) || DEMO_UPI_ID;
+  const rawPa = String(getMemberUpi(debt.payerId) || DEMO_UPI_ID || "").trim();
+  const pa = UPI_VPA_RE.test(rawPa) ? rawPa : DEMO_UPI_ID;
+  if (!UPI_VPA_RE.test(pa)) return "";
   const cleanAmt = Math.max(1, Math.round(Number(debt.amount || 0)));
   return "upi://pay?pa=" + encodeURIComponent(pa) + "&pn=" + encodeURIComponent(getMemberName(debt.payerId)) + "&am=" + cleanAmt + "&cu=INR";
 }
@@ -1578,102 +1595,7 @@ function showGlassLaunchCurtain() {
   } catch {}
 }
 
-function ensurePreapprovedUsers() {
-  if (!Array.isArray(state.users)) state.users = [];
-  const seeds = [
-    {
-      id: "u_hem",
-      name: "Hem",
-      handle: "hem",
-      email: "hemkdarji8@gmail.com",
-      role: "member",
-      upi: "",
-      avatar: "",
-      active: true,
-      password: "hemkdarji8",
-    },
-    {
-      id: "u_mohak",
-      name: "Mohak",
-      handle: "mohak",
-      email: "mohakpatel83@gmail.com",
-      role: "member",
-      upi: "",
-      avatar: "",
-      active: true,
-      password: "mohakpatel83",
-    },
-  ];
-  let changed = false;
-  for (const s of seeds) {
-    const idx = state.users.findIndex(
-      (u) =>
-        String(u.email || "").trim().toLowerCase() === s.email ||
-        String(u.handle || "").trim().toLowerCase() === s.handle ||
-        u.id === s.id
-    );
-    if (idx === -1) {
-      state.users.push({ ...s });
-      changed = true;
-    } else {
-      const cur = state.users[idx];
-      if (String(cur.email || "").trim().toLowerCase() !== s.email) { cur.email = s.email; changed = true; }
-      if (String(cur.handle || "").trim().toLowerCase() !== s.handle) { cur.handle = s.handle; changed = true; }
-      if (cur.password !== s.password) { cur.password = s.password; changed = true; }
-      if (!cur.name) { cur.name = s.name; changed = true; }
-      if (cur.active === false) { cur.active = true; changed = true; }
-    }
-  }
-  return changed;
-}
-
-function tryPreapprovedPassThrough() {
-  const emailEl = document.querySelector("input[type='email'], input[name='email'], #loginEmail, #emailInput");
-  const userEl = document.querySelector("#loginHandle, #handleInput, #usernameInput, input[name='handle'], input[name='username']");
-  const passEl = document.querySelector("input[type='password'], input[name='password'], #loginPassword, #passwordInput");
-  const rawEmail = String((emailEl && emailEl.value) || "").trim().toLowerCase();
-  const rawUser = String((userEl && userEl.value) || "").trim().toLowerCase().replace(/^@/, "");
-  const rawPass = String((passEl && passEl.value) || "").trim();
-
-  const allowed = [
-    { id: "u_mohak", name: "Mohak", handle: "mohak", email: "mohakpatel83@gmail.com", pass: "mohakpatel83", role: "member" },
-    { id: "u_hem", name: "Hem", handle: "hem", email: "hemkdarji8@gmail.com", pass: "hemkdarji8", role: "member" },
-  ];
-
-  const match = allowed.find(
-    (a) => rawEmail === a.email || rawUser === a.handle || rawEmail === a.handle
-  );
-  if (!match) return false;
-  if (rawPass && rawPass !== match.pass && rawPass !== match.handle) return false;
-
-  ensurePreapprovedUsers();
-  let uObj = Array.isArray(state.users)
-    ? state.users.find((u) => u.id === match.id || String(u.email || "").toLowerCase() === match.email || String(u.handle || "").toLowerCase() === match.handle)
-    : null;
-  if (!uObj) {
-    uObj = { id: match.id, name: match.name, handle: match.handle, email: match.email, role: match.role, upi: "", avatar: "", active: true, password: match.pass };
-    state.users.push(uObj);
-  }
-  uObj.active = true;
-  for (const key of ["currentUserId", "activeUserId", "loggedInUserId", "sessionUserId"]) {
-    if (key in state) state[key] = uObj.id;
-  }
-  try {
-    localStorage.setItem("udhar_current_user_id", uObj.id);
-    localStorage.setItem("udhar_active_user", uObj.id);
-    localStorage.setItem("udhar_session_user", JSON.stringify(uObj));
-  } catch {}
-  if (typeof persistState === "function") {
-    try { persistState(); } catch {}
-  }
-  shouldAnimateView = true;
-  render();
-  return true;
-}
-
 function render() {
-  ensurePreapprovedUsers();
-  ensurePreapprovedUsers();
   
 applyPalette(getPaletteId());
   applyThemeMode(getThemeMode());
@@ -1879,7 +1801,10 @@ function bindAuthEvents() {
     const email = (document.getElementById("adminEmailInput")?.value || "").trim().toLowerCase();
     const pin = (document.getElementById("adminPinInput")?.value || "").trim();
     if (email !== ADMIN_EMAIL) { notify("Only " + ADMIN_EMAIL + " is authorized as Admin."); return render(); }
-    if (pin !== getAdminPin()) { notify("Incorrect Admin PIN."); return render(); }
+    if (!getAdminPin()) {
+      if (!/^\d{4}$/.test(pin)) { notify("Choose a 4-digit PIN."); return render(); }
+      setAdminPin(pin);
+    } else if (pin !== getAdminPin()) { notify("Incorrect Admin PIN."); return render(); }
 
     await refreshFromCloudOnce();
     sessionStorage.setItem(ADMIN_UNLOCK_KEY, "1");
