@@ -1,0 +1,16 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function email() { return request.auth.token.email.lower(); }
+    function verified() { return request.auth != null && request.auth.token.email_verified == true; }
+    function isAdmin() { return verified() && email() == 'vatsalgame28@gmail.com'; }
+    function isMember() { return verified() && resource.data.memberEmails.hasAny([email()]); }
+
+    match /udhar_groups/{groupId} {
+      allow read: if isAdmin() || isMember();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (isMember() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'debts', 'updatedAt']));
+    }
+  }
+}

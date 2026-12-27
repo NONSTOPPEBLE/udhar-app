@@ -13,11 +13,10 @@ window.addEventListener("unhandledrejection", (ev) => {
 
 import QRCode from "qrcode";
 import "./style.css";
-import { initializeApp } from "firebase/app";
-import { getFirestore, doc, getDoc, onSnapshot, setDoc } from "firebase/firestore";
+import { getFirestore, doc, getDoc, onSnapshot, setDoc, arrayUnion, arrayRemove } from "firebase/firestore";
+import { auth, db, ADMIN_EMAIL, loginWithGoogle, logoutFirebase, subscribeAuth } from "./firebase.js";
 
 const STORAGE_KEY = "udhar_ledger_v8";
-const ADMIN_EMAIL = "vatsalgame28@gmail.com";
 const DRAFT_PREFIX = "udhar_draft_v8_";
 const LOCAL_PFP_PREFIX = "udhar_local_pfp_v1_";
 const SYNC_CFG_KEY = "udhar_firebase_cfg_v1";
@@ -83,17 +82,6 @@ const PALETTES = {
     glow2: "rgba(161, 78, 34, 0.18)",
     glow3: "rgba(232, 160, 103, 0.14)",
   },
-};
-
-const FIREBASE_CONFIG = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || "AIzaSyDg9yDla0yrbyjGlmH4FqXR1IvTwcOF_ps",
-  authDomain: "udhar-app-9c23e.firebaseapp.com",
-  databaseURL: "https://udhar-app-9c23e-default-rtdb.firebaseio.com",
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || "udhar-app-9c23e",
-  storageBucket: "udhar-app-9c23e.firebasestorage.app",
-  messagingSenderId: "750033284553",
-  appId: "1:750033284553:web:27634be5d0452cb7dccc18",
-  measurementId: "G-QDK3PR64KJ",
 };
 
 const TABS = [
@@ -175,44 +163,8 @@ function saveLocalPfpForMember(member, dataUrl) {
 }
 
 function stripCloudAvatar(member) {
-  if (!member || typeof member !== "object") return member;
-  const copy = { ...member };
-  delete copy.avatarDataUrl;
-  delete copy.avatarUrl;
-  return copy;
-}
-
-function getInviteCodes() {
-  try {
-    const raw = localStorage.getItem(INVITE_CODES_KEY);
-    const list = raw ? JSON.parse(raw) : [];
-    return Array.isArray(list) ? list.filter((x) => typeof x === "string" && x.trim()) : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveInviteCodes(codes) {
-  try {
-    localStorage.setItem(INVITE_CODES_KEY, JSON.stringify(Array.from(new Set(codes.map((c) => c.trim().toUpperCase()).filter(Boolean)))));
-  } catch {}
-}
-
-function generateAdminInviteCode() {
-  const rand = Math.random().toString(36).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(2, 6);
-  const code = "UDHAR-" + (rand || "2026");
-  const next = [code, ...getInviteCodes()].slice(0, 12);
-  saveInviteCodes(next);
-  return code;
-}
-
-function consumeInviteCode(code) {
-  const clean = String(code || "").trim().toUpperCase();
-  if (!clean) return false;
-  const codes = getInviteCodes();
-  if (!codes.includes(clean)) return false;
-  saveInviteCodes(codes.filter((c) => c !== clean));
-  return true;
+  const { passwordHash, password, avatarDataUrl, ...rest } = member || {};
+  return { ...rest, avatarDataUrl: "" };
 }
 
 function makeMemberRecord({ id, userId = "", name = "Member", email = "", password = "", role = "member", upiId = "", avatarDataUrl = "" }) {
@@ -315,9 +267,9 @@ function loadUserDraft(uid, members) {
 }
 
 let state = loadState();
+if (!state.session.isDemo) state.session.loggedIn = false;
 let localDraft = loadUserDraft(state.session.userId, state.members);
 let cloudDocRef = null;
-let cloudDb = null;
 let syncMode = "local";
 let lastSyncError = "";
 let hasLoadedRemoteOnce = false;
@@ -476,107 +428,16 @@ const saveLocalOnly = () => {
 };
 const saveUserDraft = () => localStorage.setItem(DRAFT_PREFIX + (state.session.userId || "guest"), JSON.stringify(localDraft));
 
-async function syncUserRecordsToFirestore(member) {
-  try {
-    if (!member || !cloudDb || state.session.isDemo) return;
-    const emailKey = String(member.email || "").trim().toLowerCase();
-    const handleKey = sanitizeHandle(member.userId || member.name || "");
-    const now = Date.now();
-    const writes = [];
-
-    if (emailKey) {
-      writes.push(
-        setDoc(
-          doc(cloudDb, "udhar_users", emailKey),
-          {
-            id: member.id,
-            userId: handleKey || member.userId || "",
-            name: member.name || "Member",
-            email: emailKey,
-            role: member.role || "member",
-            upiId: member.upiId || "",
-            passwordHash: member.passwordHash || "",
-            groupCode: state.groupCode || "hostel-circle",
-            updatedAt: now,
-          },
-          { merge: true }
-        )
-      );
-    }
-
-    if (handleKey) {
-      writes.push(
-        setDoc(
-          doc(cloudDb, "udhar_handles", handleKey),
-          {
-            id: member.id,
-            email: emailKey,
-            userId: handleKey,
-            updatedAt: now,
-          },
-          { merge: true }
-        )
-      );
-    }
-
-    if (member.id) {
-      const userDebts = (state.debts || []).filter((d) => d && (d.payerId === member.id || d.debtorId === member.id));
-      writes.push(
-        setDoc(
-          doc(cloudDb, "udhar_individual", String(member.id)),
-          {
-            userId: member.id,
-            handle: handleKey,
-            name: member.name || "Member",
-            email: emailKey,
-            groupCode: state.groupCode || "hostel-circle",
-            debts: userDebts,
-            updatedAt: now,
-          },
-          { merge: true }
-        )
-      );
-    }
-
-    writes.push(
-      setDoc(
-        doc(cloudDb, "rooms", "main-room"),
-        {
-          groupCode: state.groupCode || "hostel-circle",
-          members: (state.members || []).map(stripCloudAvatar),
-          updatedAt: now,
-        },
-        { merge: true }
-      )
-    );
-
-    await Promise.all(writes);
-  } catch (err) {
-    lastSyncError = err?.code || escapeHtml(err?.message) || "User sync error";
-  }
-}
-
 function saveState() {
   saveLocalOnly();
-  if (state.session.isDemo) return;
-  if (cloudDocRef && syncMode === "cloud") {
-    setDoc(
-      cloudDocRef,
-      {
-        groupCode: state.groupCode || "hostel-circle",
-        members: (state.members || []).map(stripCloudAvatar),
-        debts: state.debts,
-        updatedAt: Date.now(),
-      },
-      { merge: true }
-    )
-      .then(() => {
-        lastSyncError = "";
-      })
-      .catch((err) => {
-        lastSyncError = err?.code || escapeHtml(err?.message) || "Firestore write failed";
-      });
-  }
+  if (state.session.isDemo || !cloudDocRef || !hasLoadedRemoteOnce) return;
+  setDoc(cloudDocRef, {
+    members: (state.members || []).map(stripCloudAvatar),
+    debts: state.debts,
+    updatedAt: Date.now(),
+  }, { merge: true })
+    .then(() => { lastSyncError = ""; })
+    .catch((err) => { lastSyncError = err?.code || "Save failed"; notify("Not saved: " + lastSyncError); render(); });
 }
 
 function notify(msg = "") {
@@ -595,130 +456,79 @@ function persistAndSync(msg = "") {
   render();
 }
 
-function getFirebaseConfig() {
-  try {
-    const raw = localStorage.getItem(SYNC_CFG_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed?.apiKey && parsed?.projectId) return { ...FIREBASE_CONFIG, ...parsed };
-    }
-  } catch {}
-  return FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.projectId ? FIREBASE_CONFIG : null;
+function stopCloudSync() {
+  if (unsubscribeCloud) unsubscribeCloud();
+  unsubscribeCloud = null;
+  cloudDocRef = null;
+  hasLoadedRemoteOnce = false;
+  syncMode = "local";
 }
 
-function initCloudSync() {
-  if (unsubscribeCloud) {
-    unsubscribeCloud();
-    unsubscribeCloud = null;
-  }
-  hasLoadedRemoteOnce = false;
-  lastSyncError = "";
-
-  const cfg = getFirebaseConfig();
-  if (!cfg) {
-    cloudDocRef = null;
-    cloudDb = null;
-    syncMode = "local";
+function applyRemote(remote, email) {
+  state.members = enforceAdminEmail(Array.isArray(remote.members) ? remote.members : []);
+  state.debts = Array.isArray(remote.debts) ? remote.debts : [];
+  const me = state.members.find((m) => (m.email || "").toLowerCase() === email);
+  if (!me) {
+    state.session = { ...defaultState.session };
+    lastSyncError = email + " is not in this group. Ask the admin to add it.";
     return;
   }
+  const firstLogin = !state.session.loggedIn;
+  state.session = { ...defaultState.session, loggedIn: true, userId: me.id, role: me.role };
+  if (firstLogin) localDraft = loadUserDraft(me.id, state.members);
+}
 
-  try {
-    const app = initializeApp(cfg, "udhar-core");
-    const db = getFirestore(app);
-    cloudDb = db;
-    state.groupCode = (state.groupCode || "hostel-circle").trim().toLowerCase().replace(/[^a-z0-9-_]/g, "-") || "hostel-circle";
-    cloudDocRef = doc(db, "udhar_groups", state.groupCode);
-    syncMode = "cloud";
-
-    unsubscribeCloud = onSnapshot(
-      cloudDocRef,
-      (snap) => {
-        if (state.session.isDemo) return;
-        lastSyncError = "";
-        if (!snap.exists()) {
-          if (!hasLoadedRemoteOnce) {
-            hasLoadedRemoteOnce = true;
-            saveState();
-          }
-          syncActiveSessionWithMembers();
-          return;
+function initCloudSync(user) {
+  stopCloudSync();
+  const email = (user.email || "").toLowerCase();
+  state.groupCode = "hostel-circle";
+  cloudDocRef = doc(db, "udhar_groups", state.groupCode);
+  syncMode = "cloud";
+  unsubscribeCloud = onSnapshot(
+    cloudDocRef,
+    (snap) => {
+      if (state.session.isDemo) return;
+      lastSyncError = "";
+      if (!snap.exists()) {
+        if (snap.metadata.fromCache) return;
+        if (email !== ADMIN_EMAIL) {
+          lastSyncError = "The admin has to sign in first.";
+          return render();
         }
-        const remote = snap.data() || {};
-        hasLoadedRemoteOnce = true;
-
-        const prevMembersJson = JSON.stringify((state.members || []).map(stripCloudAvatar));
-        const prevDebtsJson = JSON.stringify(state.debts);
-
-        const remoteMembers = Array.isArray(remote.members) && remote.members.length ? remote.members : state.members;
-        const remoteDebts = Array.isArray(remote.debts) ? remote.debts : state.debts;
-
-        state.groupCode = remote.groupCode || state.groupCode;
-        state.members = enforceAdminEmail(remoteMembers);
-        state.debts = remoteDebts;
-        syncActiveSessionWithMembers();
-        saveLocalOnly();
-
-        if (
-          JSON.stringify((state.members || []).map(stripCloudAvatar)) !== prevMembersJson ||
-          JSON.stringify(state.debts) !== prevDebtsJson
-        ) {
-          if (state.session.loggedIn && state.session.userId) {
-            const unread = getUserUnreadAlerts(state.session.userId);
-            if (unread.length) {
-              pushSystemNotificationIfAllowed("Udhar Update", unread[0].text);
-            }
-          }
-          render();
-        }
-      },
-      (err) => {
-        lastSyncError = err?.code || escapeHtml(err?.message) || "Sync blocked";
-        syncMode = "local";
-        render();
+        state.members = enforceAdminEmail(state.members.filter((m) => !String(m.id).startsWith("demo_")));
+        state.debts = state.debts.filter((d) => !String(d.id).startsWith("demo_"));
+        const memberEmails = [...new Set(state.members.map((m) => (m.email || "").toLowerCase()).filter(Boolean))];
+        setDoc(cloudDocRef, { memberEmails, members: state.members.map(stripCloudAvatar), debts: state.debts, updatedAt: Date.now() })
+          .catch((err) => { lastSyncError = err?.code || "Setup failed"; render(); });
+        return;
       }
-    );
-  } catch (err) {
-    lastSyncError = escapeHtml(err?.message) || "Cloud init failed";
-    syncMode = "local";
-  }
-}
-
-async function refreshFromCloudOnce() {
-  if (!cloudDocRef || syncMode !== "cloud" || state.session.isDemo) return;
-  try {
-    const snap = await getDoc(cloudDocRef);
-    if (!snap.exists()) return;
-    const remote = snap.data() || {};
-    hasLoadedRemoteOnce = true;
-    state.groupCode = remote.groupCode || state.groupCode;
-    if (Array.isArray(remote.members) && remote.members.length) {
-      state.members = enforceAdminEmail(remote.members);
+      const data = snap.data() || {};
+      if (!hasLoadedRemoteOnce && !localStorage.getItem("udhar_backup_v8")) {
+        localStorage.setItem("udhar_backup_v8", localStorage.getItem(STORAGE_KEY) || "");
+      }
+      if (email === ADMIN_EMAIL && !Array.isArray(data.memberEmails)) {
+        const memberEmails = [...new Set([ADMIN_EMAIL, ...(data.members || []).map((m) => (m.email || "").toLowerCase()).filter(Boolean)])];
+        setDoc(cloudDocRef, { memberEmails }, { merge: true }).catch(() => {});
+      }
+      hasLoadedRemoteOnce = true;
+      applyRemote(data, email);
+      saveLocalOnly();
+      render();
+    },
+    (err) => {
+      stopCloudSync();
+      state.session = { ...defaultState.session };
+      lastSyncError = err?.code === "permission-denied"
+        ? email + " is not in this group. Ask the admin to add it."
+        : err?.code || "Sync failed";
+      render();
     }
-    if (Array.isArray(remote.debts)) {
-      state.debts = remote.debts;
-    }
-    syncActiveSessionWithMembers();
-    saveLocalOnly();
-  } catch (err) {
-    lastSyncError = err?.code || escapeHtml(err?.message) || "Cloud read error";
-  }
+  );
 }
 
-const getAdminPin = () => localStorage.getItem(ADMIN_PIN_KEY) || "1234";
-const setAdminPin = (p) => localStorage.setItem(ADMIN_PIN_KEY, String(p).trim());
-const isAdminUnlocked = () => sessionStorage.getItem(ADMIN_UNLOCK_KEY) === "1";
+async function refreshFromCloudOnce() {}
 
-function verifyAdminPin(promptText = "Enter 4-digit Admin PIN:") {
-  if (isAdminUnlocked()) return true;
-  const entered = window.prompt(promptText);
-  if (entered === null) return false;
-  if (entered.trim() === getAdminPin()) {
-    sessionStorage.setItem(ADMIN_UNLOCK_KEY, "1");
-    return true;
-  }
-  window.alert("Incorrect Admin PIN.");
-  return false;
-}
+const isAdminUnlocked = () => (auth.currentUser?.email || "").toLowerCase() === ADMIN_EMAIL;
 
 const getMember = (id) => state.members.find((m) => m.id === id) || state.members[0];
 const getMemberName = (id) => getMember(id)?.name || "Member";
@@ -979,52 +789,13 @@ function renderAuthScreen() {
     ? '<div style="margin-top:6px; color:var(--accent); font-size:0.78rem;">Sync: ' + escapeHtml(lastSyncError) + '</div>'
     : "";
 
-  const formBody = !isAdminTab
-    ? (
-        '<div class="field-group">' +
-          '<label for="authEmailInput">Email Address</label>' +
-          '<input id="authEmailInput" type="email" value="' + escapeHtml(s.pendingEmail || "") + '" placeholder="vatsalpro28@gmail.com" autocomplete="email" />' +
-        '</div>' +
-        '<div class="field-group">' +
-          '<label for="authHandleInput">Username (@userId)</label>' +
-          '<input id="authHandleInput" type="text" value="' + escapeHtml(s.pendingName || "") + '" placeholder="e.g. vatsalpro28" style="text-transform:lowercase;" autocomplete="username" />' +
-        '</div>' +
-        '<div class="field-group">' +
-          '<label for="authPasswordInput">Password</label>' +
-          '<input id="authPasswordInput" type="password" placeholder="Default: email before @ (e.g. vatsalpro28)" autocomplete="current-password" />' +
-        '</div>' +
-        '<div class="field-group">' +
-          '<label for="authInviteCodeInput">Admin Invite Code (required for new accounts)</label>' +
-          '<input id="authInviteCodeInput" type="text" placeholder="e.g. UDHAR-8K4P" style="text-transform:uppercase;" autocomplete="off" />' +
-        '</div>' +
-        '<button type="button" class="btn btn-primary" id="memberLoginBtn">Continue to Udhar</button>' +
-        '<button type="button" class="btn demo-btn" id="localDemoBtn">Try Local Demo (No Firebase Save)</button>' +
-        '<div class="otp-note">Existing members sign in directly. New members need a code generated by Admin. Sample UPI: <code>' + DEMO_UPI_ID + '</code>.</div>'
-      )
-    : (
-        '<div class="field-group">' +
-          '<label for="adminEmailInput">Admin Email</label>' +
-          '<input id="adminEmailInput" type="email" value="' + escapeHtml(s.pendingEmail || ADMIN_EMAIL) + '" />' +
-        '</div>' +
-        '<div class="field-group">' +
-          '<label for="adminPinInput">4-Digit Admin PIN</label>' +
-          '<input id="adminPinInput" type="password" inputmode="numeric" maxlength="4" placeholder="1234" />' +
-        '</div>' +
-        '<button type="button" class="btn btn-primary" id="adminSignInBtn">Sign In as Admin</button>' +
-        '<button type="button" class="btn demo-btn" id="localDemoBtn">Try Local Demo (No Firebase Save)</button>'
-      );
-
   return (
     '<div class="auth-flow">' +
-      '<div class="auth-orb-layer" aria-hidden="true"><span class="auth-orb auth-orb-1"></span><span class="auth-orb auth-orb-2"></span></div>' +
       '<div class="glass-panel">' +
         '<div class="auth-brand-row"><span class="brand-glyph">U</span><div><div class="auth-badge-pill">Glass Ledger</div><div class="auth-title" style="line-height:1.15;">Udhar</div></div></div>' +
-        '<div class="auth-subtitle">Sign in or join with an admin invitation code.' + syncNote + '</div>' +
-        '<div class="mode-bar">' +
-          '<button type="button" class="mode-btn ' + (!isAdminTab ? "active" : "") + '" data-role-mode="member">Member Sign In / Join</button>' +
-          '<button type="button" class="mode-btn ' + (isAdminTab ? "active" : "") + '" data-role-mode="admin">Admin Sign In</button>' +
-        '</div>' +
-        formBody +
+        '<div class="auth-subtitle">Sign in with the Google account the admin added.' + syncNote + '</div>' +
+        '<button type="button" class="btn btn-primary" id="googleLoginBtn">Continue with Google</button>' +
+        '<button type="button" class="btn demo-btn" id="localDemoBtn">Try Local Demo</button>' +
         renderContactFooter() +
       '</div>' +
     '</div>'
@@ -1393,7 +1164,6 @@ function renderProfileTab(user) {
       '<div class="field-group"><label for="profileNameInput">Display Name</label><input id="profileNameInput" type="text" value="' + escapeHtml(user.name) + '" /></div>' +
       '<div class="field-group"><label for="profileUserIdInput">Unique @userId</label><input id="profileUserIdInput" type="text" value="' + escapeHtml(user.userId) + '" style="text-transform:lowercase;" /></div>' +
       '<div class="field-group"><label for="profileUpiInput">UPI ID</label><input id="profileUpiInput" type="text" value="' + escapeHtml(user.upiId || "") + '" placeholder="' + DEMO_UPI_ID + '" /></div>' +
-      '<div class="field-group"><label for="profilePasswordInput">Password</label><input id="profilePasswordInput" type="text" value="' + escapeHtml(user.password || defaultPasswordFromEmail(user.email)) + '" /></div>' +
       '<div style="display:flex; gap:8px; flex-wrap:wrap;"><button type="button" class="btn btn-primary" id="saveProfileBtn" style="flex:1;">Save Profile</button><button type="button" class="btn" id="enableNotifBtn">Enable Alerts</button></div>' +
     '</div>' +
     '<div class="line-block" style="margin-top:18px;">' +
@@ -1413,8 +1183,6 @@ function renderProfileTab(user) {
 function renderSettingsTab(activeUser, isAdmin) {
   const isDemo = Boolean(state.session?.isDemo);
   if (isDemo) isAdmin = false;
-  const cfg = isDemo ? null : getFirebaseConfig();
-  const inviteCodes = isDemo ? [] : getInviteCodes();
   const activePaletteId = getPaletteId();
   const activePaletteLabel = PALETTES[activePaletteId]?.label || "Amethyst";
 
@@ -1435,26 +1203,8 @@ function renderSettingsTab(activeUser, isAdmin) {
 
   const adminBlock = isAdmin
     ? (
-        '<div class="section-bar"><h2>Invitation Codes</h2><span>' + inviteCodes.length + ' active</span></div>' +
-        '<div class="line-block">' +
-          '<div style="font-size:0.82rem; color:var(--text-secondary); margin-bottom:10px;">Only codes generated here can be used by new accounts to join this room. Each code works once.</div>' +
-          '<button type="button" class="btn btn-primary btn-sm" id="genInviteCodeBtn" style="width:auto;">Generate Invite Code</button>' +
-          '<div class="chips" style="margin-top:12px;">' +
-            (inviteCodes.length
-              ? inviteCodes.map((code) => '<span class="chip" data-copy-invite="' + escapeHtml(code) + '">' + escapeHtml(code) + ' \u00B7 Copy</span>').join("")
-              : '<span style="font-size:0.8rem; color:var(--text-muted);">No active invite codes. Generate one above.</span>') +
-          '</div>' +
-        '</div>' +
-        '<div class="section-bar"><h2>Room Sync &amp; Security</h2><span>' + (state.session.isDemo ? "Local Demo" : syncMode === "cloud" ? (lastSyncError || "Cloud Live") : "Local Only") + '</span></div>' +
-        '<div class="line-block">' +
-          '<div class="action-row" style="margin-top:0; margin-bottom:12px;"><button type="button" class="btn btn-sm" id="changePinBtn">Change PIN</button><button type="button" class="btn btn-ghost btn-sm" id="lockAdminBtn">Lock Admin</button></div>' +
-          '<div class="field-group"><label for="syncRoomInput">Room ID</label><input id="syncRoomInput" type="text" value="' + escapeHtml(state.groupCode || "hostel-circle") + '" /></div>' +
-          '<div class="grid-2">' +
-            '<div class="field-group"><label for="syncApiKeyInput">API Key</label><input id="syncApiKeyInput" type="text" value="' + escapeHtml(cfg?.apiKey || "") + '" /></div>' +
-            '<div class="field-group"><label for="syncProjectIdInput">Project ID</label><input id="syncProjectIdInput" type="text" value="' + escapeHtml(cfg?.projectId || "") + '" /></div>' +
-          '</div>' +
-          '<div class="action-row"><button type="button" class="btn btn-sm" id="saveSyncBtn">Save Sync</button><button type="button" class="btn btn-ghost btn-sm" id="exportJsonBtn">Export JSON</button></div>' +
-        '</div>'
+        '<div class="section-bar"><h2>Data</h2></div>' +
+        '<div class="line-block"><button type="button" class="btn btn-ghost btn-sm" id="exportJsonBtn">Export JSON</button></div>'
       )
     : "";
 
@@ -1470,11 +1220,8 @@ function renderSettingsTab(activeUser, isAdmin) {
       '<div class="section-bar"><h2>Group Members</h2><span>' + state.members.length + ' active</span></div>' +
       '<div class="line-block">' +
         '<div class="chips">' + memberChips + '</div>' +
-        (isAdmin ? '<div class="grid-2" style="margin-top:12px;"><input id="newMemberName" type="text" placeholder="Member name" /><button type="button" class="btn" id="addMemberBtn">Add Member</button></div>' : "") +
+        (isAdmin ? '<div class="grid-2" style="margin-top:12px;"><input id="newMemberName" type="text" placeholder="Member name" /><input id="newMemberEmail" type="email" placeholder="Google email" /><button type="button" class="btn" id="addMemberBtn">Add Member</button></div>' : "") +
       '</div>' +
-      (isDemo
-        ? '<div class="line-block" style="font-size:0.84rem; color:var(--text-muted);">Admin PIN, member management, and Firebase sync keys are disabled in Local Demo.</div>'
-        : (!isAdmin ? '<div class="line-block"><button type="button" class="btn btn-primary" id="unlockAdminBtn">Verify PIN</button></div>' : "")) +
       adminBlock +
     '</div>'
   );
@@ -1578,102 +1325,7 @@ function showGlassLaunchCurtain() {
   } catch {}
 }
 
-function ensurePreapprovedUsers() {
-  if (!Array.isArray(state.users)) state.users = [];
-  const seeds = [
-    {
-      id: "u_hem",
-      name: "Hem",
-      handle: "hem",
-      email: "hemkdarji8@gmail.com",
-      role: "member",
-      upi: "",
-      avatar: "",
-      active: true,
-      password: "hemkdarji8",
-    },
-    {
-      id: "u_mohak",
-      name: "Mohak",
-      handle: "mohak",
-      email: "mohakpatel83@gmail.com",
-      role: "member",
-      upi: "",
-      avatar: "",
-      active: true,
-      password: "mohakpatel83",
-    },
-  ];
-  let changed = false;
-  for (const s of seeds) {
-    const idx = state.users.findIndex(
-      (u) =>
-        String(u.email || "").trim().toLowerCase() === s.email ||
-        String(u.handle || "").trim().toLowerCase() === s.handle ||
-        u.id === s.id
-    );
-    if (idx === -1) {
-      state.users.push({ ...s });
-      changed = true;
-    } else {
-      const cur = state.users[idx];
-      if (String(cur.email || "").trim().toLowerCase() !== s.email) { cur.email = s.email; changed = true; }
-      if (String(cur.handle || "").trim().toLowerCase() !== s.handle) { cur.handle = s.handle; changed = true; }
-      if (cur.password !== s.password) { cur.password = s.password; changed = true; }
-      if (!cur.name) { cur.name = s.name; changed = true; }
-      if (cur.active === false) { cur.active = true; changed = true; }
-    }
-  }
-  return changed;
-}
-
-function tryPreapprovedPassThrough() {
-  const emailEl = document.querySelector("input[type='email'], input[name='email'], #loginEmail, #emailInput");
-  const userEl = document.querySelector("#loginHandle, #handleInput, #usernameInput, input[name='handle'], input[name='username']");
-  const passEl = document.querySelector("input[type='password'], input[name='password'], #loginPassword, #passwordInput");
-  const rawEmail = String((emailEl && emailEl.value) || "").trim().toLowerCase();
-  const rawUser = String((userEl && userEl.value) || "").trim().toLowerCase().replace(/^@/, "");
-  const rawPass = String((passEl && passEl.value) || "").trim();
-
-  const allowed = [
-    { id: "u_mohak", name: "Mohak", handle: "mohak", email: "mohakpatel83@gmail.com", pass: "mohakpatel83", role: "member" },
-    { id: "u_hem", name: "Hem", handle: "hem", email: "hemkdarji8@gmail.com", pass: "hemkdarji8", role: "member" },
-  ];
-
-  const match = allowed.find(
-    (a) => rawEmail === a.email || rawUser === a.handle || rawEmail === a.handle
-  );
-  if (!match) return false;
-  if (rawPass && rawPass !== match.pass && rawPass !== match.handle) return false;
-
-  ensurePreapprovedUsers();
-  let uObj = Array.isArray(state.users)
-    ? state.users.find((u) => u.id === match.id || String(u.email || "").toLowerCase() === match.email || String(u.handle || "").toLowerCase() === match.handle)
-    : null;
-  if (!uObj) {
-    uObj = { id: match.id, name: match.name, handle: match.handle, email: match.email, role: match.role, upi: "", avatar: "", active: true, password: match.pass };
-    state.users.push(uObj);
-  }
-  uObj.active = true;
-  for (const key of ["currentUserId", "activeUserId", "loggedInUserId", "sessionUserId"]) {
-    if (key in state) state[key] = uObj.id;
-  }
-  try {
-    localStorage.setItem("udhar_current_user_id", uObj.id);
-    localStorage.setItem("udhar_active_user", uObj.id);
-    localStorage.setItem("udhar_session_user", JSON.stringify(uObj));
-  } catch {}
-  if (typeof persistState === "function") {
-    try { persistState(); } catch {}
-  }
-  shouldAnimateView = true;
-  render();
-  return true;
-}
-
 function render() {
-  ensurePreapprovedUsers();
-  ensurePreapprovedUsers();
   
 applyPalette(getPaletteId());
   applyThemeMode(getThemeMode());
@@ -1760,7 +1412,7 @@ applyPalette(getPaletteId());
       '</div>' +
       TABS.map((t) => '<button type="button" class="drawer-link ' + (state.activeTab === t.id ? "active" : "") + '" data-nav="' + t.id + '"><span>' + t.drawerLabel + '</span><span>' + (t.id === "dues" ? openDebts.length : "\u2192") + '</span></button>').join("") +
     '</aside>' +
-    '<main class="flow-wrap" + (shouldAnimateView ? " view-transitioning" : "") + ">' + alertBanner + toastBanner + duesSummary + tabContent + '</main>' +
+    '<main class="flow-wrap' + (shouldAnimateView ? ' view-transitioning' : '') + '">' + alertBanner + toastBanner + duesSummary + tabContent + '</main>' +
     renderBottomBar(state.activeTab, myPendingCount);
 
   shouldAnimateView = false;
@@ -1775,122 +1427,15 @@ applyPalette(getPaletteId());
 }
 
 function bindAuthEvents() {
-  document.querySelectorAll("[data-role-mode]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.session.pendingRole = btn.dataset.roleMode;
-      saveLocalOnly();
-      render();
-    });
-  });
-
-  document.getElementById("localDemoBtn")?.addEventListener("click", () => {
-    enterLocalDemoSession();
-  });
-
-  document.getElementById("memberLoginBtn")?.addEventListener("click", async () => {
-    const btn = document.getElementById("memberLoginBtn");
-    const email = (document.getElementById("authEmailInput")?.value || "").trim().toLowerCase();
-    const rawHandle = (document.getElementById("authHandleInput")?.value || "").trim();
-    const rawPwd = (document.getElementById("authPasswordInput")?.value || "").trim();
-    const inviteInput = (document.getElementById("authInviteCodeInput")?.value || "").trim().toUpperCase();
-
-    if (!email || !email.includes("@")) { notify("Enter a valid email address."); return render(); }
-    const defPwd = defaultPasswordFromEmail(email);
-    const handle = sanitizeHandle(rawHandle || defPwd);
-    const password = rawPwd || defPwd;
-    if (handle.length < 2) { notify("Enter a username of at least 2 characters."); return render(); }
-
-    if (btn) {
-      btn.disabled = true;
-      btn.textContent = "Signing in...";
-    }
-
+  document.getElementById("localDemoBtn")?.addEventListener("click", enterLocalDemoSession);
+  document.getElementById("googleLoginBtn")?.addEventListener("click", async () => {
     try {
-      await refreshFromCloudOnce();
-      let member = state.members.find((m) => (m.email || "").trim().toLowerCase() === email);
-
-      if (!member && cloudDb) {
-        try {
-          const userSnap = await getDoc(doc(cloudDb, "udhar_users", email));
-          if (userSnap.exists()) {
-            const uData = userSnap.data() || {};
-            member = makeMemberRecord({
-              id: uData.id,
-              userId: uData.userId || handle,
-              name: uData.name || defPwd.charAt(0).toUpperCase() + defPwd.slice(1),
-              email,
-              password,
-              role: email === ADMIN_EMAIL ? "admin" : (uData.role || "member"),
-              upiId: uData.upiId || "",
-            });
-            if (uData.passwordHash) member.passwordHash = uData.passwordHash;
-            state.members.push(member);
-          }
-        } catch {}
-      }
-
-      if (member) {
-        const matchesStored = member.passwordHash
-          ? hashSecret(password) === member.passwordHash
-          : password === (member.password || defaultPasswordFromEmail(member.email));
-        if (!matchesStored) {
-          notify("Incorrect password. Default password is your email prefix before @."); return render();
-        }
-        if (member.role === "admin" && !verifyAdminPin("Enter 4-digit Admin PIN for " + ADMIN_EMAIL + ":")) return;
-        member = {
-          ...member,
-          userId: !state.members.some((x) => x.id !== member.id && sanitizeHandle(x.userId) === handle) ? handle : member.userId,
-          passwordHash: member.passwordHash || hashSecret(password),
-          avatarDataUrl: loadLocalPfpForMember(member),
-          updatedAt: Date.now(),
-        };
-        state.members = state.members.map((m) => (m.id === member.id ? member : m));
-      } else {
-        if (email !== ADMIN_EMAIL && !consumeInviteCode(inviteInput)) {
-          notify("New accounts require a valid Admin Invitation Code."); return render();
-        }
-        if (state.members.some((x) => sanitizeHandle(x.userId) === handle)) {
-          notify("@" + handle + " is already taken. Pick another username."); return render();
-        }
-        member = makeMemberRecord({
-          userId: handle,
-          name: rawHandle ? rawHandle.replace(/^@+/, "").trim() : defPwd.charAt(0).toUpperCase() + defPwd.slice(1),
-          email,
-          password,
-          role: email === ADMIN_EMAIL ? "admin" : "member",
-        });
-        state.members.push(member);
-      }
-
-      state.session = { loggedIn: true, userId: member.id, role: member.role, isDemo: false, pendingEmail: email, pendingName: handle, pendingRole: member.role };
-      localDraft = loadUserDraft(member.id, state.members);
-      saveState();
-      await syncUserRecordsToFirestore(member);
+      if (auth.currentUser) await logoutFirebase();
+      await loginWithGoogle();
+    } catch (err) {
+      lastSyncError = err?.code || "Sign-in failed";
       render();
-    } finally {
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = "Continue to Udhar";
-      }
     }
-  });
-
-  document.getElementById("adminSignInBtn")?.addEventListener("click", async () => {
-    const email = (document.getElementById("adminEmailInput")?.value || "").trim().toLowerCase();
-    const pin = (document.getElementById("adminPinInput")?.value || "").trim();
-    if (email !== ADMIN_EMAIL) { notify("Only " + ADMIN_EMAIL + " is authorized as Admin."); return render(); }
-    if (pin !== getAdminPin()) { notify("Incorrect Admin PIN."); return render(); }
-
-    await refreshFromCloudOnce();
-    sessionStorage.setItem(ADMIN_UNLOCK_KEY, "1");
-    state.members = enforceAdminEmail(state.members);
-    const admin = state.members.find((m) => m.role === "admin");
-
-    state.session = { loggedIn: true, userId: admin.id, role: "admin", isDemo: false, pendingEmail: "", pendingName: "", pendingRole: "admin" };
-    localDraft = loadUserDraft(admin.id, state.members);
-    saveState();
-    await syncUserRecordsToFirestore(admin);
-    render();
   });
 }
 
@@ -1951,6 +1496,7 @@ function bindMainEvents(activeUser) {
     }
 
     if (t.closest("#signOutBtn")) {
+      if (!state.session.isDemo) { stopCloudSync(); logoutFirebase().catch(() => {}); }
       const wasDemo = Boolean(state.session?.isDemo);
       sessionStorage.removeItem(ADMIN_UNLOCK_KEY);
       menuOpen = false;
@@ -2104,19 +1650,6 @@ function bindMainEvents(activeUser) {
       notify("Copied UPI ID: " + val); return render();
     }
 
-    if (t.closest("#genInviteCodeBtn")) {
-      const code = generateAdminInviteCode();
-      notify("Generated invite code: " + code);
-      return render();
-    }
-
-    const copyInvite = t.closest("[data-copy-invite]");
-    if (copyInvite) {
-      const code = copyInvite.getAttribute("data-copy-invite") || "";
-      navigator.clipboard?.writeText(code).catch(() => {});
-      notify("Copied invite code: " + code);
-      return;
-    }
 
     if (t.closest("#clearAvatarBtn")) {
       saveLocalPfpForMember(me, "");
@@ -2132,7 +1665,6 @@ function bindMainEvents(activeUser) {
       const nameVal = (document.getElementById("profileNameInput")?.value || "").trim();
       const handleVal = sanitizeHandle(document.getElementById("profileUserIdInput")?.value || "");
       const upiVal = (document.getElementById("profileUpiInput")?.value || "").trim();
-      const pwdVal = (document.getElementById("profilePasswordInput")?.value || "").trim();
       if (!nameVal) { notify("Display name cannot be empty."); return render(); }
       if (handleVal && state.members.some((m) => m.id !== me.id && sanitizeHandle(m.userId) === handleVal)) {
         notify("@" + handleVal + " is already taken."); return render();
@@ -2140,10 +1672,8 @@ function bindMainEvents(activeUser) {
       me.name = nameVal;
       if (handleVal) me.userId = handleVal;
       me.upiId = upiVal;
-      if (pwdVal) me.passwordHash = hashSecret(pwdVal);
       me.updatedAt = Date.now();
       saveState();
-      syncUserRecordsToFirestore(me).catch(() => {});
       notify("Profile saved");
       return render();
     }
@@ -2152,70 +1682,36 @@ function bindMainEvents(activeUser) {
       me.upiId = (document.getElementById("settingsUpiInput")?.value || "").trim();
       me.updatedAt = Date.now();
       saveState();
-      syncUserRecordsToFirestore(me).catch(() => {});
       notify("UPI ID saved");
       return render();
     }
 
     if (t.closest("#addMemberBtn")) {
-      const inp = document.getElementById("newMemberName");
-      const rawName = (inp?.value || "").trim();
-      if (!rawName) return;
+      const rawName = (document.getElementById("newMemberName")?.value || "").trim();
+      const email = (document.getElementById("newMemberEmail")?.value || "").trim().toLowerCase();
+      if (!isAdminUnlocked() || !hasLoadedRemoteOnce) return;
+      if (!rawName || !email.includes("@")) { notify("Enter a name and Google email."); return render(); }
+      if (state.members.some((m) => (m.email || "").toLowerCase() === email)) { notify("Already added."); return render(); }
       const base = sanitizeHandle(rawName) || "member";
       let handle = base;
       let n = 2;
       while (state.members.some((m) => sanitizeHandle(m.userId) === handle)) handle = base + n++;
-      const added = makeMemberRecord({ userId: handle, name: rawName, password: handle });
-      state.members.push(added);
-      if (inp) inp.value = "";
-      saveState();
-      syncUserRecordsToFirestore(added).catch(() => {});
-      notify("Added " + rawName);
-      return render();
+      state.members.push(makeMemberRecord({ userId: handle, name: rawName, email }));
+      setDoc(cloudDocRef, { memberEmails: arrayUnion(email) }, { merge: true }).catch(() => {});
+      return persistAndSync("Added " + rawName);
     }
 
     const rmMem = t.closest("[data-rm-member]");
     if (rmMem) {
       const mid = rmMem.getAttribute("data-rm-member");
-      if (mid && mid !== me.id) {
+      const gone = state.members.find((m) => m.id === mid);
+      if (gone && mid !== me.id && isAdminUnlocked() && hasLoadedRemoteOnce) {
         state.members = state.members.filter((m) => m.id !== mid);
+        if (gone.email) setDoc(cloudDocRef, { memberEmails: arrayRemove(gone.email.toLowerCase()) }, { merge: true }).catch(() => {});
         return persistAndSync("Removed member");
       }
     }
 
-    if (t.closest("#unlockAdminBtn")) {
-      if (state.session?.isDemo) return;
-      if (verifyAdminPin()) return render();
-      return;
-    }
-    if (t.closest("#changePinBtn")) {
-      const next = window.prompt("Enter new 4-digit Admin PIN:", getAdminPin());
-      if (next && /^\d{4}$/.test(next.trim())) {
-        setAdminPin(next.trim());
-        notify("Updated Admin PIN");
-      } else if (next !== null) {
-        window.alert("PIN must be 4 digits.");
-      }
-      return;
-    }
-    if (t.closest("#lockAdminBtn")) {
-      sessionStorage.removeItem(ADMIN_UNLOCK_KEY);
-      return render();
-    }
-    if (t.closest("#saveSyncBtn")) {
-      state.groupCode = (document.getElementById("syncRoomInput")?.value || "").trim() || "hostel-circle";
-      localStorage.setItem(
-        SYNC_CFG_KEY,
-        JSON.stringify({
-          ...FIREBASE_CONFIG,
-          apiKey: (document.getElementById("syncApiKeyInput")?.value || "").trim(),
-          projectId: (document.getElementById("syncProjectIdInput")?.value || "").trim(),
-        })
-      );
-      saveLocalOnly();
-      initCloudSync();
-      return render();
-    }
     if (t.closest("#exportJsonBtn")) {
       const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
@@ -2344,8 +1840,12 @@ window.addEventListener("focus", () => {
 applyPalette(getPaletteId());
 applyThemeMode(getThemeMode());
 showGlassLaunchCurtain();
-initCloudSync();
 render();
+subscribeAuth((user) => {
+  if (state.session.isDemo) return;
+  if (user) initCloudSync(user);
+  else { stopCloudSync(); state.session = { ...defaultState.session }; render(); }
+});
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
