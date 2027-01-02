@@ -464,7 +464,17 @@ function stopCloudSync() {
   syncMode = "local";
 }
 
-function applyRemote(remote, email) {
+function cleanRemote(v, key) {
+  if (key === "fixedQrDataUrl") return /^data:image\/(png|jpe?g|webp);base64,[A-Za-z0-9+\/=]+$/.test(v) ? v : "";
+  if (key === "avatarDataUrl") return "";
+  if (typeof v === "string") return v.replace(/[<>"]/g, "");
+  if (Array.isArray(v)) return v.map((x) => cleanRemote(x));
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cleanRemote(x, k)]));
+  return v;
+}
+
+function applyRemote(data, email) {
+  const remote = cleanRemote(data);
   state.members = enforceAdminEmail(Array.isArray(remote.members) ? remote.members : []);
   state.debts = Array.isArray(remote.debts) ? remote.debts : [];
   const me = state.members.find((m) => (m.email || "").toLowerCase() === email);
@@ -1812,9 +1822,27 @@ function bindMainEvents(activeUser) {
       if (!d) return;
       const reader = new FileReader();
       reader.onload = () => {
-        d.fixedQrDataUrl = String(reader.result || "");
-        d.updatedAt = Date.now();
-        persistAndSync("Uploaded payment QR");
+        const img = new Image();
+        img.onload = () => {
+          const scale = Math.min(1, 500 / Math.max(img.width, img.height));
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#fff";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const small = canvas.toDataURL("image/jpeg", 0.8);
+          const current = state.debts.find((x) => x.id === d.id);
+          if (!current || small.length > 120000) {
+            notify("QR not saved. Crop it and try again.");
+            return render();
+          }
+          current.fixedQrDataUrl = small;
+          current.updatedAt = Date.now();
+          persistAndSync("Uploaded payment QR");
+        };
+        img.src = String(reader.result || "");
       };
       reader.readAsDataURL(t.files[0]);
     }
